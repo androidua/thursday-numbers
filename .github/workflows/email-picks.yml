@@ -1,17 +1,36 @@
 name: Email Powerball Picks
 
+# Two things start this workflow every Thursday (v1.9.0):
+#
+#   1. The Cloudflare Worker in cron-worker/ calls workflow_dispatch at 2:07pm
+#      Sydney time. Cloudflare's cron runs on time; GitHub starts dispatched
+#      runs within seconds. This is the primary trigger.
+#   2. The `schedule:` below, at the same time. GitHub treats scheduled runs as
+#      best-effort: by Nov 2026 they were landing 3-6h late, and on 2026-11-26
+#      and 2026-12-03 they never fired. It stays as a backup in case the Worker
+#      or its GitHub token fails.
+#
+# Whichever starts first sends the email. scripts/email_guard.py makes the
+# other one stand down (and refuses to send outside Thursday), so you get one
+# email. To resend on purpose: Actions -> Email Powerball Picks -> Run workflow,
+# tick "force".
+
 on:
   schedule:
-    # Thursday 2pm Sydney time, all year round. `timezone` makes GitHub follow
-    # the AEST/AEDT switch, so this is 04:07 UTC in winter and 03:07 UTC in summer.
-    # The UTC date is still Thursday either way, which generate_picks.py's seed
-    # and automate_picks.py's "dated today" gate both depend on.
-    # Minute 7, not 0: GitHub delays (and sometimes drops) runs scheduled at the
-    # top of the hour. The old '0 0 * * 4' (midnight UTC) was its busiest slot and
-    # landed up to ~6h late by Nov 2026.
+    # Backup trigger: Thursday 2pm Sydney time, all year round. `timezone` makes
+    # GitHub follow the AEST/AEDT switch, so this is 04:07 UTC in winter and
+    # 03:07 UTC in summer. The UTC date is still Thursday either way, which
+    # generate_picks.py's seed and automate_picks.py's "dated today" gate both
+    # depend on. Minute 7, not 0: GitHub delays (and drops) more runs at the top
+    # of the hour. Keep this in step with SEND_HOUR_SYDNEY in cron-worker/.
     - cron: '7 14 * * 4'
       timezone: "Australia/Sydney"
-  workflow_dispatch:   # Allow manual trigger from the GitHub Actions UI for testing
+  workflow_dispatch:   # Started by the Cloudflare Worker, or by hand from the Actions tab
+    inputs:
+      force:
+        description: "Send even if today's email already went out (or it isn't Thursday)"
+        type: boolean
+        default: false
 
 concurrency:
   group: powerball-pipeline
@@ -28,23 +47,43 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
+        with:
+          # The newest main when the job starts, not the commit recorded when the
+          # run was queued. If the Worker's run and GitHub's backup are queued
+          # together, the second waits (concurrency above) and must then see the
+          # picks the first one committed, or the guard can't tell it already sent.
+          ref: main
 
       - name: Set up Python 3.11
         uses: actions/setup-python@v6
         with:
           python-version: '3.11'
 
+      - name: Check whether to send
+        id: guard
+        env:
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          python scripts/email_guard.py
+
+      # Every step below must carry the guard's `if:`.
+      # tests/test_email_guard.py fails if one doesn't.
+
       - name: Install dependencies
+        if: steps.guard.outputs.send == 'true'
         run: |
           set -euo pipefail
           pip install -r requirements.txt
 
       - name: Generate picks
+        if: steps.guard.outputs.send == 'true'
         run: |
           set -euo pipefail
           python scripts/generate_picks.py
 
       - name: Send email
+        if: steps.guard.outputs.send == 'true'
         env:
           BREVO_API_KEY: ${{ secrets.BREVO_API_KEY }}
           EMAIL_RECIPIENT: ${{ secrets.EMAIL_RECIPIENT }}
@@ -54,6 +93,7 @@ jobs:
           python scripts/email_picks.py
 
       - name: Commit updated picks history
+        if: steps.guard.outputs.send == 'true'
         run: |
           set -euo pipefail
           git config user.name  "github-actions[bot]"

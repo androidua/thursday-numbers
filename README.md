@@ -6,7 +6,7 @@ Statistical analysis of Australian Powerball historical draw data. Generates 18 
 
 🌐 **Live site:** [thursdaynumbers.com](https://thursdaynumbers.com) — hosted on Cloudflare Pages
 
-**Current version: v1.8.8**
+**Current version: v1.9.0**
 
 ---
 
@@ -42,6 +42,7 @@ thursday-numbers/
 │   ├── scrape.py                     ← Fetch new draws from the web
 │   ├── generate_picks.py             ← Generate 18 EWMA-weighted coverage games
 │   ├── email_picks.py                ← Send picks via Brevo
+│   ├── email_guard.py                ← Decides if an email run should send (one per Thursday)
 │   ├── score_history.py              ← Score emailed picks vs actual draws → scoreboard.json
 │   ├── automate_picks.py             ← Playwright cart-fill for ozlotteries.com
 │   ├── check_data.py                 ← Data integrity + freshness validation
@@ -62,7 +63,9 @@ thursday-numbers/
 │       └── picks_history.json        ← Pick history log (scorer + cart-fill input)
 ├── .github/workflows/
 │   ├── powerball-update.yml          ← GitHub Actions scrape (Friday 4am AEST)
-│   └── email-picks.yml               ← GitHub Actions email (Thursday 2pm Sydney time)
+│   ├── email-picks.yml               ← GitHub Actions email (Thursday 2pm Sydney time)
+│   └── tests.yml                     ← CI: pytest + Worker tests on every push
+├── cron-worker/                      ← Cloudflare Worker that starts the email on time (see its README)
 ├── tests/                            ← pytest suite
 ├── requirements-dev.txt
 └── requirements.txt
@@ -147,7 +150,10 @@ Every push to `main` triggers an automatic Cloudflare Pages redeploy.
 
 Two separate GitHub Actions workflows run on a schedule:
 
-**`email-picks.yml`** — Thursday 2pm Sydney time (cron `7 14 * * 4` with `timezone: Australia/Sydney`, so it follows AEST/AEDT)
+**`email-picks.yml`**: Thursday 2:07pm Sydney time, started two ways:
+- **Primary:** a Cloudflare Worker ([`cron-worker/`](cron-worker/README.md)) asks GitHub to run the workflow at 2:07pm Sydney. Cloudflare's cron runs on time, and dispatched runs start within seconds.
+- **Backup:** GitHub's own schedule (cron `7 14 * * 4` with `timezone: Australia/Sydney`). GitHub treats schedules as best-effort, so this is often hours late or skipped entirely.
+- Whichever starts first sends. `scripts/email_guard.py` makes the other skip, and refuses to send outside Thursday. To resend by hand: **Actions → Email Powerball Picks → Run workflow**, tick **force**.
 - Generates 18 fresh picks (EWMA-weighted, full coverage) from current draw data
 - Sends a formatted HTML email via Brevo
 - Commits updated `web/picks/picks_history.json` (consumed by the scorer and the cart-fill script; not fetched by the web app)
@@ -216,12 +222,18 @@ Additional hardening:
 | Frontend | Vanilla HTML/CSS/JS + Chart.js (CDN) | No build step — static files only |
 | Scraping | Python + requests + BeautifulSoup | Simple, reliable |
 | Email | Brevo REST API (via requests) | Free forever tier; no extra SDK needed |
-| Automation | GitHub Actions cron | Free, serverless |
+| Automation | GitHub Actions, started on time by a Cloudflare Worker cron | Free, serverless; GitHub's own cron kept as a backup |
 | Data | JSON files in repo | Simple, version-controlled |
 
 ---
 
 ## Changelog
+
+### v1.9.0
+- **Feature (on-time email):** a Cloudflare Worker (`cron-worker/`) now starts the picks email at 2:07pm Sydney every Thursday by calling GitHub's `workflow_dispatch` API. Moving the GitHub schedule off midnight UTC in v1.8.8 didn't help: on 2026-12-03, its first Thursday, GitHub hadn't started the run by 4:24pm and it had to be triggered by hand, as on 2026-11-26. Cloudflare Cron Triggers run on time, and dispatched runs start within seconds.
+- The Worker's crons are UTC-only, so it wakes at 03:07 and 04:07 UTC and acts only on whichever is 2pm in Sydney. Daylight saving needs no changes. A Node test walks every Thursday to 2030 to prove exactly one slot fires, and checks the Worker and the GitHub backup schedule aim at the same time. The Worker has no public URL; its only secret is a fine-grained GitHub token limited to Actions on this repo. Setup steps: `cron-worker/README.md`.
+- **Feature (no duplicate emails):** GitHub's schedule stays as a backup, so two runs can start on the same Thursday. New `scripts/email_guard.py` runs first and makes a run skip when a `source: "cron"` entry from today is already in `picks_history.json` (it's only committed after Brevo accepts the email), or when it isn't Thursday in both Sydney and UTC (the picks are keyed to the UTC date). Manual runs get a **force** tickbox to override. Every later step obeys the guard, and checkout now reads the newest `main` so a queued second run sees the first run's commit. `tests/test_email_guard.py` pins the rules and the workflow wiring.
+- CI: `tests.yml` also runs the Worker's tests (`node --test`, no dependencies needed).
 
 ### v1.8.8
 - **Schedule:** the picks email now goes out at **Thursday 2pm Sydney time** all year, instead of 00:00 UTC (10am AEST / 11am AEDT). `email-picks.yml` uses GitHub's `timezone:` schedule key (`cron: '7 14 * * 4'`, `timezone: "Australia/Sydney"`), so the daylight-saving switch is handled for us.

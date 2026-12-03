@@ -37,3 +37,11 @@ docs/superpowers/
 # publishing dead assets.
 doc/banner/
 web/option*.svg
+
+# Cloudflare Worker (cron-worker/): installed packages, Wrangler's local state,
+# and local secrets files. The GitHub token must only ever live in Cloudflare
+# (set with `npx wrangler secret put GITHUB_TOKEN`), never in the repo.
+cron-worker/node_modules/
+cron-worker/.wrangler/
+cron-worker/.dev.vars*
+cron-worker/.env*

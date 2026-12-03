@@ -1,0 +1,18 @@
+{
+  "name": "thursday-numbers-cron",
+  "private": true,
+  "description": "Cloudflare Worker that starts the Thursday picks email on time",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "test": "node --test",
+    "deploy": "wrangler deploy",
+    "dev": "wrangler dev --test-scheduled",
+    "logs": "wrangler tail"
+  },
+  "devDependencies": {
+    "wrangler": "^4.170.0"
+  }
+}

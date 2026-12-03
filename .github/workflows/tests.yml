@@ -27,3 +27,17 @@ jobs:
         run: |
           set -euo pipefail
           pytest -q
+
+      # The Cloudflare Worker in cron-worker/ (v1.9.0). Its tests only use
+      # Node's built-in test runner, so there's nothing to install first.
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          package-manager-cache: false
+
+      - name: Run Worker tests
+        working-directory: cron-worker
+        run: |
+          set -euo pipefail
+          node --test

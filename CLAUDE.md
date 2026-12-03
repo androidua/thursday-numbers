@@ -16,7 +16,7 @@ The project lives at:
 
 ## Current Version
 
-**v1.8.8** — see `web/VERSION` file.
+**v1.9.0** — see `web/VERSION` file.
 
 ---
 
@@ -65,7 +65,11 @@ The site is deployed via **Cloudflare Pages** (not GitHub Pages).
 
 Two separate GitHub Actions workflows run on schedule:
 
-**`email-picks.yml`** — Thursday 2pm Sydney time (`cron: '7 14 * * 4'` + `timezone: "Australia/Sydney"`, v1.8.8; = 03:07 UTC in AEDT, 04:07 UTC in AEST):
+**`email-picks.yml`**: Thursday 2:07pm Sydney time (= 03:07 UTC in AEDT, 04:07 UTC in AEST). Started two ways since v1.9.0:
+- **Primary:** the Cloudflare Worker in `cron-worker/` calls GitHub's `workflow_dispatch` API at 2:07pm Sydney. Cloudflare crons are UTC-only, so it fires at `7 3,4 * * THU` and acts only on the slot that is 2pm in Sydney.
+- **Backup:** GitHub's own `cron: '7 14 * * 4'` + `timezone: "Australia/Sydney"` (v1.8.8). Best-effort: 3-6h late through Nov 2026, never fired on 2026-11-26 or 2026-12-03.
+
+0. Runs `scripts/email_guard.py` first. It skips the run (green, with the reason in the job summary) if a `source: "cron"` entry from today's UTC date is already in `picks_history.json`, or if it isn't Thursday in both Sydney and UTC. The `force` input on manual runs overrides both. Every later step carries `if: steps.guard.outputs.send == 'true'`, and checkout uses `ref: main` so a run queued behind another sees its commit
 1. Runs `scripts/generate_picks.py` — generates 18 fresh games (EWMA-weighted, full coverage, 18 distinct PBs)
 2. Runs `scripts/email_picks.py` — sends HTML email via Brevo
 3. Commits `web/picks/picks_history.json` if updated — consumed by `score_history.py` (Scoreboard) and `automate_picks.py` (cart fill); NOT fetched by the web frontend
@@ -96,13 +100,20 @@ thursday-numbers/
 ├── .github/
 │   └── workflows/
 │       ├── powerball-update.yml           ← GitHub Actions scrape (Thursday 18:00 UTC = Friday 4am AEST)
-│       ├── email-picks.yml               ← GitHub Actions email (Thursday 2pm Sydney time)
-│       └── tests.yml                      ← CI: pytest on every human push
+│       ├── email-picks.yml               ← GitHub Actions email (Thursday 2pm Sydney time; Worker-dispatched, schedule as backup)
+│       └── tests.yml                      ← CI: pytest + Worker `node --test` on every human push
+├── cron-worker/                           ← Cloudflare Worker: starts email-picks.yml on time (v1.9.0); deployed by hand with `npx wrangler deploy`, NOT by pushing
+│   ├── wrangler.jsonc                     ← name, `7 3,4 * * THU` cron, no public URL, logs on
+│   ├── src/index.js                       ← scheduled() handler; must export ONLY the default handler
+│   ├── src/lib.js                         ← Sydney-time check + GitHub dispatch with retry
+│   ├── test/index.test.js                 ← node:test suite (DST walk, schedule consistency, dispatch)
+│   └── README.md                          ← one-time setup: token, deploy, test, token renewal
 ├── scripts/
 │   ├── scrape.py                          ← fetches new draws since last known draw
 │   ├── scrape_historical.py               ← one-time backfill: year-archive pages 1996–2018
 │   ├── generate_picks.py                  ← generates 18 games — EWMA + coverage portfolio (seeded since v1.6.0)
 │   ├── email_picks.py                     ← sends picks via Brevo REST API
+│   ├── email_guard.py                     ← decides whether an email-picks run sends (once per Thursday; v1.9.0)
 │   ├── score_history.py                   ← scores picks_history against draws → scoreboard.json (v1.6.0)
 │   ├── automate_picks.py                  ← Playwright: log in to ozlotteries.com, fill 18 games, stop at cart (v1.7.0+); refuses anything but today's emailed picks (v1.8.2)
 │   ├── run_all.py                         ← entry point: scrape → generate → email
@@ -304,6 +315,7 @@ Current hash: `sha384-e6nUZLBkQ86NJ6TVVKAeSaK8jWa3NhkYWZFomE39AvDbQWeie9PlQqM3pm
 |---|---|---|
 | Hosting | Cloudflare Pages | Domain is on Cloudflare; auto-deploys on push; no A record setup needed |
 | Email | Brevo REST API (via `requests`) | Free forever (300/day); no SDK needed; API key safe for public repos |
+| Email trigger | Cloudflare Worker cron → `workflow_dispatch` (v1.9.0), GitHub `schedule:` kept as backup, `email_guard.py` dedupes | GitHub schedules are best-effort and were skipping whole Thursdays; Cloudflare crons are on time and dispatched runs start in seconds. The backup covers a Worker or token failure, and the guard turns "two triggers" into "one email" |
 | Email schedule | Thursday 2pm Sydney via `timezone: "Australia/Sydney"` (`email-picks.yml`, v1.8.8) | Sends picks before that evening's draw; the timezone key tracks AEST/AEDT. Minute 7, off the top of the hour: the old midnight-UTC slot was GitHub's busiest and ran up to ~6h late. The UTC date stays Thursday in both seasons, which the seed and the cart-fill "dated today" gate rely on |
 | Scrape schedule | Thursday 18:00 UTC (`powerball-update.yml`) | Friday 4am AEST — after draw results are published |
 | Number strategy | EWMA-weighted coverage portfolio (v1.5.16/17): all 35 mains covered, 18 distinct PBs, ≤4-ball inter-game overlap, split-pot prior (v1.5.23) | Per-game odds are fixed at 1-in-44 regardless of numbers — the structure instead maximises P(≥1 prize per week) (~40% vs ~16% for the old top-10/top-5 hot pool) at identical EV |
@@ -356,3 +368,8 @@ Current hash: `sha384-e6nUZLBkQ86NJ6TVVKAeSaK8jWa3NhkYWZFomE39AvDbQWeie9PlQqM3pm
 - **For Playwright/DOM-integration bugs, inspect the live target before iterating** — v1.7.11-15 shipped five failed patches for the cart-fill because no one verified `pbsChecked` actually changed after a PB click. Use the Playwright MCP (`browser_navigate`, `browser_evaluate`) to read real state before forming a hypothesis.
 - **Run `pytest -q` before every push** — the suite covers scraper parsing/numbering, scorer division mapping and dedupe, generator invariants, data validation, and version-stamp consistency
 - **Use `python scripts/bump_version.py X.Y.Z` for version bumps** — it updates `web/VERSION`, both cache-bust query strings, the footer fallback, the README badge, and the CLAUDE.md version line atomically, and aborts if any stamp is missing. The changelog entry and git tag remain manual.
+- **The email workflow has two triggers on purpose** (v1.9.0): the Cloudflare Worker is primary, GitHub's `schedule:` is the backup. Don't remove the backup because the Worker exists, and don't remove `email_guard.py` because duplicates "rarely happen": on any week GitHub's schedule does fire, it duplicates the Worker's run. Any new step added after the guard in `email-picks.yml` needs `if: steps.guard.outputs.send == 'true'`; `tests/test_email_guard.py` fails otherwise.
+- **The send time lives in three places**: `SEND_HOUR_SYDNEY` in `cron-worker/src/lib.js`, the UTC hours in `cron-worker/wrangler.jsonc`, and the backup cron in `email-picks.yml`. The Worker tests fail if they disagree. Never go earlier than 11:07am Sydney: before that the UTC date is still Wednesday in AEDT, and the seed, scorer and cart-fill gate all key on the UTC date.
+- **Pushing to `main` does not deploy `cron-worker/`**: Cloudflare Pages only serves `web/`. After changing anything in `cron-worker/`, the user must run `npx wrangler deploy` from that folder. Say so whenever you change it.
+- **`cron-worker/src/index.js` must export only the default handler.** The Workers runtime treats every named export of the main module as an entry point and refuses to start if one is a plain value (found in v1.9.0 with `export const REPO`; plain Node tests did not catch it). Put helpers and constants in `src/lib.js`, and smoke-test changes with `npx wrangler dev --test-scheduled`, not just `node --test`.
+- **The Worker's GitHub token only ever lives in Cloudflare** (`npx wrangler secret put GITHUB_TOKEN`): fine-grained, this repo only, Actions read/write. `cron-worker/.dev.vars*` is gitignored; never write the token into a file in the repo.

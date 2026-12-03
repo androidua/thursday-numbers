@@ -1,0 +1,25 @@
+// Cloudflare Worker that starts the Thursday picks email on time.
+// What it does and why: src/index.js. How to deploy it: README.md.
+{
+  "name": "thursday-numbers-cron",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-01",
+
+  // No public URL at all: this Worker only runs on its cron schedule, so there
+  // is nothing on the internet anyone could call to trigger it.
+  "workers_dev": false,
+  "preview_urls": false,
+
+  "triggers": {
+    // Cloudflare crons are always UTC. 2:07pm Sydney is 03:07 UTC during
+    // daylight saving (AEDT) and 04:07 UTC outside it (AEST). The Worker wakes
+    // at both and only acts on the one that is 2pm in Sydney.
+    "crons": ["7 3,4 * * THU"]
+  },
+
+  // Keep logs of each run, viewable in the Cloudflare dashboard
+  // (Workers & Pages -> thursday-numbers-cron -> Logs).
+  "observability": {
+    "enabled": true
+  }
+}
