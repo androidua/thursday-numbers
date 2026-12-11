@@ -6,7 +6,7 @@ Statistical analysis of Australian Powerball historical draw data. Generates 18 
 
 🌐 **Live site:** [thursdaynumbers.com](https://thursdaynumbers.com) — hosted on Cloudflare Pages
 
-**Current version: v1.9.0**
+**Current version: v1.9.1**
 
 ---
 
@@ -167,7 +167,7 @@ Two separate GitHub Actions workflows run on a schedule:
 
 ## Data source
 
-Draw data scraped from [australia.national-lottery.com](https://australia.national-lottery.com/powerball). Complete history from draw #1 (May 1996) through present.
+New draws come from [Lotterywest](https://www.lotterywest.wa.gov.au/games/powerball)'s official results CSV, with [australia.national-lottery.com](https://australia.national-lottery.com/powerball) as a per-draw fallback (and the source of the 1996–2018 backfill). Complete history from draw #1 (May 1996) through present; all 1,593 draws on file at v1.9.1 match Lotterywest's file exactly.
 
 Three format eras are stored in the data:
 - **1996–2013** — 5 main balls from 1–45
@@ -228,6 +228,13 @@ Additional hardening:
 ---
 
 ## Changelog
+
+### v1.9.1
+- **Fix (draws stopped updating):** the weekly scrape failed on 2026-12-04 and 2026-12-11, so draws #1594 (3 Dec) and #1595 (10 Dec) never arrived and `check_data.py --strict` turned the workflow red. australia.national-lottery.com stopped accepting connections from GitHub Actions runners: every attempt was a 15s connect timeout, while the same URL answered in under a second from home. Retrying can't fix a block.
+- **Fix:** `scrape.py` now reads [Lotterywest](https://www.lotterywest.wa.gov.au/games/powerball)'s official Powerball results CSV first (`api.lotterywest.wa.gov.au/api/v1/games/5132/results-csv`, one request per run). It lists every draw since #1 with official draw numbers. Before switching, all 1,593 draws on file were compared with it, across all three format eras: draw number, date, mains and PB matched with zero differences. The two missing draws also matched australia.national-lottery.com.
+- **Integrity:** each draw taken from Lotterywest must carry the draw number the scraper would assign. If they disagree, a draw is missing or extra, and the run stops without saving rather than misnumbering everything after it. The CSV is ignored if a column we rely on is renamed. australia.national-lottery.com remains a per-date fallback for any draw Lotterywest doesn't have yet. The stop-at-first-failure rule is unchanged.
+- Tests: 9 new cases in `tests/test_scrape.py` (CSV parsing from real rows, invalid and old-era rows, format change, source fallback, draw-number mismatch).
+- Site footer credits Lotterywest alongside australia.national-lottery.com.
 
 ### v1.9.0
 - **Feature (on-time email):** a Cloudflare Worker (`cron-worker/`) now starts the picks email at 2:07pm Sydney every Thursday by calling GitHub's `workflow_dispatch` API. Moving the GitHub schedule off midnight UTC in v1.8.8 didn't help: on 2026-12-03, its first Thursday, GitHub hadn't started the run by 4:24pm and it had to be triggered by hand, as on 2026-11-26. Cloudflare Cron Triggers run on time, and dispatched runs start within seconds.

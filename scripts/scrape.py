@@ -2,12 +2,24 @@
 """
 scrape.py — Fetch new Australian Powerball draw results and append to data file.
 
+Sources, in order:
+  1. Lotterywest's official results CSV (every Powerball draw, with official
+     draw numbers). One request per run; each draw's number is checked against
+     the number this script would assign, so a gap or extra draw stops the run.
+  2. australia.national-lottery.com, one results page per date — only for a
+     draw Lotterywest doesn't have (not yet published, or the CSV unreachable).
+     This was the only source until v1.9.1; it began refusing connections from
+     GitHub Actions runners in Dec 2026 (connect timeouts on 2026-12-04 and
+     2026-12-11, while still reachable from home), which left the data stale.
+
 Usage:
     python scripts/scrape.py
     python scripts/scrape.py --dry-run   # Print what would be fetched, don't save
 """
 
 import argparse
+import csv
+import io
 import json
 import sys
 import time
@@ -19,6 +31,11 @@ from bs4 import BeautifulSoup
 
 DATA_FILE = Path(__file__).parent.parent / "web" / "data" / "powerball_draws.json"
 BASE_URL = "https://australia.national-lottery.com/powerball/results/{}"
+LOTTERYWEST_CSV_URL = "https://api.lotterywest.wa.gov.au/api/v1/games/5132/results-csv"
+LOTTERYWEST_COLUMNS = (
+    ["Draw number", "Draw date", "Powerball Number"]
+    + [f"Winning Number {i}" for i in range(1, 8)]
+)
 HEADERS = {"User-Agent": "Mozilla/5.0"}
 
 
@@ -48,6 +65,17 @@ def thursdays_between(start: date, end: date):
         d += timedelta(weeks=1)
 
 
+def is_valid_current_draw(main_balls, powerball):
+    """True for a current-format draw: 7 unique mains in 1-35, PB in 1-20."""
+    return (
+        len(main_balls) == 7
+        and len(set(main_balls)) == 7
+        and all(1 <= b <= 35 for b in main_balls)
+        and powerball is not None
+        and 1 <= powerball <= 20
+    )
+
+
 def parse_draw_page(html):
     """Extract (sorted_main_balls, powerball) from a results page, or None.
 
@@ -70,34 +98,99 @@ def parse_draw_page(html):
         elif "ball" in classes and "pb" in classes and "powerball" not in classes:
             main_balls.append(val)
 
-    if len(main_balls) != 7 or powerball is None:
-        return None
-    if any(b < 1 or b > 35 for b in main_balls) or len(set(main_balls)) != 7:
-        return None
-    if powerball < 1 or powerball > 20:
+    if not is_valid_current_draw(main_balls, powerball):
         return None
 
     return sorted(main_balls), powerball
 
 
-def fetch_draw(draw_date: date):
-    """Fetch a single draw from the website. Returns (main_balls, powerball) or None.
-    Retries up to 3 times with exponential backoff (2s, 4s, 8s) on transient errors.
-    """
-    url = BASE_URL.format(draw_date.strftime("%d-%m-%Y"))
+def get_with_retries(url, label):
+    """GET url, retrying up to 3 times with backoff (2s, 4s). Returns the
+    response, or None after the last failure."""
     for attempt in range(1, 4):
         try:
             resp = requests.get(url, headers=HEADERS, timeout=15)
             resp.raise_for_status()
-            break
+            return resp
         except requests.RequestException as e:
             if attempt < 3:
-                delay = 2 ** attempt  # 2s, 4s, 8s
-                print(f"  WARNING: Attempt {attempt}/3 failed for {draw_date}: {e}. Retrying in {delay}s...")
+                delay = 2 ** attempt  # 2s, 4s
+                print(f"  WARNING: Attempt {attempt}/3 failed for {label}: {e}. Retrying in {delay}s...")
                 time.sleep(delay)
             else:
-                print(f"  WARNING: All 3 attempts failed for {draw_date}: {e}")
-                return None
+                print(f"  WARNING: All 3 attempts failed for {label}: {e}")
+    return None
+
+
+def parse_lotterywest_csv(text):
+    """Parse Lotterywest's Powerball results CSV into
+    {draw_date: (official_draw_number, sorted_main_balls, powerball)}.
+
+    Only current-format draws that pass validation are kept; older eras
+    (5 or 6 mains) and malformed rows are skipped. Returns {} if the header
+    lacks a column we rely on, so a format change falls back to the page
+    scraper instead of guessing.
+    """
+    reader = csv.DictReader(io.StringIO(text.lstrip("\ufeff")))
+    missing = [c for c in LOTTERYWEST_COLUMNS if c not in (reader.fieldnames or [])]
+    if missing:
+        print(f"  WARNING: Lotterywest CSV is missing columns {missing} — ignoring it.")
+        return {}
+
+    table = {}
+    for row in reader:
+        try:
+            draw_num = int(row["Draw number"])
+            draw_date = datetime.strptime(row["Draw date"].strip(), "%d/%m/%Y").date()
+            mains = [int(row[f"Winning Number {i}"]) for i in range(1, 8)]
+            powerball = int(row["Powerball Number"])
+        except (TypeError, ValueError):
+            continue  # pre-2018 rows have blank 6th/7th balls
+        if is_valid_current_draw(mains, powerball):
+            table[draw_date] = (draw_num, sorted(mains), powerball)
+    return table
+
+
+def fetch_lotterywest():
+    """Download Lotterywest's results CSV. Returns the parsed table, or {} if
+    it can't be fetched or parsed (the page scraper then covers every date)."""
+    resp = get_with_retries(LOTTERYWEST_CSV_URL, "Lotterywest results CSV")
+    if resp is None:
+        return {}
+    table = parse_lotterywest_csv(resp.text)
+    if table:
+        newest = max(table)
+        print(f"  Lotterywest CSV: {len(table)} current-format draws, "
+              f"newest #{table[newest][0]} on {newest}")
+    return table
+
+
+def make_fetcher(lotterywest_table, page_fetch=None):
+    """Return fetch(draw_date) that reads Lotterywest's table first and falls
+    back to the results page. Lotterywest hits are (main, pb, official_number)
+    so collect_new_draws can check the numbering."""
+    page_fetch = page_fetch or fetch_draw
+
+    def fetch(draw_date):
+        hit = (lotterywest_table or {}).get(draw_date)
+        if hit is not None:
+            draw_num, main_balls, powerball = hit
+            print(" [Lotterywest]", end="", flush=True)
+            return main_balls, powerball, draw_num
+        print(" [national-lottery.com]", end="", flush=True)
+        return page_fetch(draw_date)
+
+    return fetch
+
+
+def fetch_draw(draw_date: date):
+    """Fetch a single draw from the results page. Returns (main_balls, powerball) or None.
+    Retries up to 3 times with backoff on transient errors.
+    """
+    url = BASE_URL.format(draw_date.strftime("%d-%m-%Y"))
+    resp = get_with_retries(url, draw_date)
+    if resp is None:
+        return None
 
     time.sleep(0.5)  # politeness delay between page fetches
 
@@ -110,10 +203,16 @@ def fetch_draw(draw_date: date):
 def collect_new_draws(missing_thursdays, last_draw_num, fetch_fn):
     """Fetch draws in date order, assigning consecutive draw numbers.
 
+    fetch_fn returns (main, pb), (main, pb, official_draw_number), or None.
+
     STOPS at the first failure and returns (new_draws, failed_date). Continuing
     past a failure would assign the next draw the failed draw's number, and the
     failed date — then older than the newest saved date — would never be
     retried. Stopping keeps the file contiguous; the next run self-heals.
+
+    Also stops when a source's official draw number disagrees with the number
+    this run would assign: that means a draw is missing or extra, and saving
+    it would misnumber every draw after it.
     """
     new_draws = []
     next_num = last_draw_num + 1
@@ -123,7 +222,11 @@ def collect_new_draws(missing_thursdays, last_draw_num, fetch_fn):
         if result is None:
             print(" ✗  failed")
             return new_draws, draw_date
-        main_balls, powerball = result
+        main_balls, powerball, *official = result
+        if official and official[0] != next_num:
+            print(f" ✗  source says draw #{official[0]}, expected #{next_num} "
+                  f"— not saving; check the data file for a missing or extra draw")
+            return new_draws, draw_date
         new_draws.append({
             "draw": next_num,
             "date": draw_date.isoformat(),
@@ -161,7 +264,8 @@ def main():
 
     print(f"  Fetching {len(missing_thursdays)} draw(s)...")
 
-    new_draws, failed_date = collect_new_draws(missing_thursdays, last_draw_num, fetch_draw)
+    fetch = make_fetcher(fetch_lotterywest())
+    new_draws, failed_date = collect_new_draws(missing_thursdays, last_draw_num, fetch)
     if failed_date is not None:
         print(f"\n  WARNING: Stopped at {failed_date} — this and any later Thursdays "
               f"will be retried on the next run (keeps draw numbering contiguous).")

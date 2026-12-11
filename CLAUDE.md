@@ -16,7 +16,7 @@ The project lives at:
 
 ## Current Version
 
-**v1.9.0** — see `web/VERSION` file.
+**v1.9.1** — see `web/VERSION` file.
 
 ---
 
@@ -75,7 +75,7 @@ Two separate GitHub Actions workflows run on schedule:
 3. Commits `web/picks/picks_history.json` if updated — consumed by `score_history.py` (Scoreboard) and `automate_picks.py` (cart fill); NOT fetched by the web frontend
 
 **`powerball-update.yml`** — Thursday 18:00 UTC (= Friday 4am AEST / 5am AEDT):
-1. Runs `scripts/scrape.py` — fetches any new draws since last recorded (stops at the first failed Thursday to keep numbering contiguous)
+1. Runs `scripts/scrape.py` — fetches any new draws since last recorded from Lotterywest's CSV, falling back to australia.national-lottery.com per date (stops at the first failed Thursday, or a draw-number mismatch, to keep numbering contiguous)
 2. Runs `scripts/score_history.py` — rescores picks history → `web/scoreboard.json`
 3. Updates `web/sitemap.xml` lastmod
 4. Commits `web/data/powerball_draws.json`, `web/scoreboard.json`, `web/sitemap.xml` if changed
@@ -109,7 +109,7 @@ thursday-numbers/
 │   ├── test/index.test.js                 ← node:test suite (DST walk, schedule consistency, dispatch)
 │   └── README.md                          ← one-time setup: token, deploy, test, token renewal
 ├── scripts/
-│   ├── scrape.py                          ← fetches new draws since last known draw
+│   ├── scrape.py                          ← fetches new draws since last known draw (Lotterywest CSV first since v1.9.1)
 │   ├── scrape_historical.py               ← one-time backfill: year-archive pages 1996–2018
 │   ├── generate_picks.py                  ← generates 18 games — EWMA + coverage portfolio (seeded since v1.6.0)
 │   ├── email_picks.py                     ← sends picks via Brevo REST API
@@ -151,7 +151,7 @@ thursday-numbers/
 - Pre-2018 draws have fewer main balls (5 or 6); `app.js` filters to `main.length === 7` for all analysis
 
 ### Python Scripts
-- `scrape.py` — finds missing Thursdays, fetches each from australia.national-lottery.com
+- `scrape.py` — finds missing Thursdays, reads each from Lotterywest's official CSV, falls back to australia.national-lottery.com per date
 - `scrape_historical.py` — one-time backfill via year-archive pages; supports `--dry-run` and `--start-year`
 - `generate_picks.py` — EWMA-weighted two-phase coverage portfolio: 18 games spanning all 35 mains and 18 distinct PBs (the original top-10-main/top-5-PB hot pool was replaced in v1.5.16/17)
 - `email_picks.py` — HTML email via Brevo REST API with coloured ball layout (indigo main, purple PB)
@@ -171,10 +171,16 @@ thursday-numbers/
 ## Script Details
 
 ### `scripts/scrape.py`
-- URL pattern: `https://australia.national-lottery.com/powerball/results/DD-MM-YYYY`
+**Source 1 — Lotterywest CSV (v1.9.1):** `https://api.lotterywest.wa.gov.au/api/v1/games/5132/results-csv`
+- WA's government lottery; one CSV with every Powerball draw since #1. Columns used: `Draw number`, `Draw date` (`DD/MM/YYYY`), `Winning Number 1`–`7` (in drawn order, so sorted on read), `Powerball Number`
+- Official draw numbers match ours (verified for all 1,593 draws on 2026-12-11). Each Lotterywest draw must carry the number `collect_new_draws` would assign, or the run stops without saving. Don't drop this check: a mismatch means a missing or extra draw, and saving it would misnumber everything after
+- A renamed or missing column makes `parse_lotterywest_csv` return `{}`, so the page scraper covers every date instead of guessing
+
+**Source 2 — per-date fallback:** `https://australia.national-lottery.com/powerball/results/DD-MM-YYYY`
 - Main balls: `<li class="ball medium pb ball">N</li>`
 - Powerball: `<li class="ball medium pb powerball">N</li>`
 - `time.sleep(0.5)` between requests; User-Agent: `Mozilla/5.0`
+- Has refused connections from GitHub Actions runners since Dec 2026 (connect timeouts on 2026-12-04 and 2026-12-11; fine from home). It was the only source until v1.9.1, which left the data two draws stale. Don't make it the sole source again
 
 ### `scripts/generate_picks.py`
 Two-phase EWMA generator (v1.5.16/17 replaced the original top-10-main/top-5-PB hot pool):
@@ -318,6 +324,7 @@ Current hash: `sha384-e6nUZLBkQ86NJ6TVVKAeSaK8jWa3NhkYWZFomE39AvDbQWeie9PlQqM3pm
 | Email trigger | Cloudflare Worker cron → `workflow_dispatch` (v1.9.0), GitHub `schedule:` kept as backup, `email_guard.py` dedupes | GitHub schedules are best-effort and were skipping whole Thursdays; Cloudflare crons are on time and dispatched runs start in seconds. The backup covers a Worker or token failure, and the guard turns "two triggers" into "one email" |
 | Email schedule | Thursday 2pm Sydney via `timezone: "Australia/Sydney"` (`email-picks.yml`, v1.8.8) | Sends picks before that evening's draw; the timezone key tracks AEST/AEDT. Minute 7, off the top of the hour: the old midnight-UTC slot was GitHub's busiest and ran up to ~6h late. The UTC date stays Thursday in both seasons, which the seed and the cart-fill "dated today" gate rely on |
 | Scrape schedule | Thursday 18:00 UTC (`powerball-update.yml`) | Friday 4am AEST — after draw results are published |
+| Draw source | Lotterywest's official CSV first, australia.national-lottery.com per-date fallback (v1.9.1) | The page site began blocking GitHub runners in Dec 2026. Lotterywest is the official operator's data, one request per run, and its draw numbers let the scraper prove contiguity |
 | Number strategy | EWMA-weighted coverage portfolio (v1.5.16/17): all 35 mains covered, 18 distinct PBs, ≤4-ball inter-game overlap, split-pot prior (v1.5.23) | Per-game odds are fixed at 1-in-44 regardless of numbers — the structure instead maximises P(≥1 prize per week) (~40% vs ~16% for the old top-10/top-5 hot pool) at identical EV |
 | Games per run | 18 | User buys 18 standard games per draw |
 | Web framework | Vanilla JS + Chart.js CDN | No build step; Cloudflare Pages serves static files directly |
