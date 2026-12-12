@@ -6,7 +6,7 @@ Statistical analysis of Australian Powerball historical draw data. Generates 18 
 
 🌐 **Live site:** [thursdaynumbers.com](https://thursdaynumbers.com) — hosted on Cloudflare Pages
 
-**Current version: v1.9.1**
+**Current version: v1.9.2**
 
 ---
 
@@ -228,6 +228,9 @@ Additional hardening:
 ---
 
 ## Changelog
+
+### v1.9.2
+- Site footer links to the maker's personal site, [dmytrobondarenko.dev](https://dmytrobondarenko.dev/).
 
 ### v1.9.1
 - **Fix (draws stopped updating):** the weekly scrape failed on 2026-12-04 and 2026-12-11, so draws #1594 (3 Dec) and #1595 (10 Dec) never arrived and `check_data.py --strict` turned the workflow red. australia.national-lottery.com stopped accepting connections from GitHub Actions runners: every attempt was a 15s connect timeout, while the same URL answered in under a second from home. Retrying can't fix a block.

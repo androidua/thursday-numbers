@@ -16,7 +16,7 @@ The project lives at:
 
 ## Current Version
 
-**v1.9.1** — see `web/VERSION` file.
+**v1.9.2** — see `web/VERSION` file.
 
 ---
 
