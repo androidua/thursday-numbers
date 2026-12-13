@@ -6,7 +6,7 @@ Statistical analysis of Australian Powerball historical draw data. Generates 18 
 
 🌐 **Live site:** [thursdaynumbers.com](https://thursdaynumbers.com) — hosted on Cloudflare Pages
 
-**Current version: v1.10.0**
+**Current version: v1.10.1**
 
 ---
 
@@ -69,6 +69,7 @@ thursday-numbers/
 │   └── tests.yml                     ← CI: pytest + Worker tests on every push
 ├── cron-worker/                      ← Cloudflare Worker that starts both workflows on time (see its README)
 ├── tests/                            ← pytest suite
+├── SETUP.md                          ← New-Mac setup and where each key lives
 ├── requirements-dev.txt
 └── requirements.txt
 ```
@@ -214,6 +215,7 @@ Additional hardening:
 - **Subresource Integrity (SRI)** — Chart.js CDN locked to a SHA-384 hash; tampered files are rejected by the browser
 - **`rel="noopener noreferrer"`** on all external links — prevents `window.opener` access and referrer leakage
 - **No inline styles in JS** — all dynamic styles use CSS classes, enabling a strict `style-src 'self'` CSP with no `unsafe-inline`
+- **Dependabot alerts** — GitHub reports known vulnerabilities in the Python and Node packages used here
 - **No secrets in repo** — Brevo API key and email addresses are GitHub Secrets only; `web/` contains zero credentials
 
 ---
@@ -232,6 +234,11 @@ Additional hardening:
 ---
 
 ## Changelog
+
+### v1.10.1
+- Removed the FAQ structured data from `index.html`. Its questions were never visible on the page, and Google asks for structured data to match what visitors see.
+- Rewrote `SETUP.md`: it still described the first build (SendGrid, GitHub Pages, folders that no longer exist). It now covers a new Mac, the cart-fill shortcut, where each key lives, and running your own copy.
+- Turned on GitHub's Dependabot alerts, so GitHub reports known security holes in the packages this project uses.
 
 ### v1.10.0
 A reliability, accuracy and accessibility release, from a full audit on 2026-12-13.

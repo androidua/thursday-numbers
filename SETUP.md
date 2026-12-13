@@ -1,74 +1,95 @@
-# Getting Started — Powerball Analyser Project
+# Setup
 
-This folder contains everything you need to continue building this project in Claude Code.
+What to do to get this project running, depending on what you need:
 
-## Files in this folder
-
-| File | What it is |
+| You want to | Go to |
 |---|---|
-| `CLAUDE.md` | Full project brief — Claude Code reads this first |
-| `powerball_draws.json` | 412 scraped draws (Apr 2018 → Mar 2026) — goes into `data/` folder |
-| `SETUP.md` | This file |
+| Work on it from a new Mac | [Set up a new Mac](#set-up-a-new-mac) |
+| Fill the Oz Lotteries cart from that Mac | [Cart-fill shortcut](#cart-fill-shortcut-optional) |
+| Replace a key or rebuild a service | [Where everything lives](#where-everything-lives) |
+| Run your own copy | [Your own copy](#your-own-copy) |
 
-## Step 1 — Create your GitHub repo
+The site, the weekly email and the draw updates all run in the cloud. They don't
+need your Mac to be on, or set up at all.
 
-1. Go to github.com → New repository
-2. Name it: `thursday-numbers` (or whatever you like)
-3. Set it to **Public**
-4. Don't initialise with README (we'll push our own)
+## Set up a new Mac
 
-## Step 2 — Set up your local folder
+You need Git, Python 3.11 or newer, and Node.js 22.12 or newer (only for the
+Cloudflare Worker).
 
 ```bash
-mkdir thursday-numbers
+git clone https://github.com/androidua/thursday-numbers.git
 cd thursday-numbers
-git init
-mkdir -p data scripts picks web .github/workflows
-cp /path/to/powerball_draws.json data/powerball_draws.json
-cp /path/to/CLAUDE.md .
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt -r requirements-dev.txt
 ```
 
-## Step 3 — Open in Claude Code
+The `.venv` folder keeps this project's Python packages apart from the rest of
+your Mac. Run the `source` line again in each new Terminal window.
+
+Check that it works. Neither command sends an email or changes any files:
 
 ```bash
-claude
+pytest -q
+python scripts/run_all.py --dry-run
 ```
 
-Then just say:
-> "Read CLAUDE.md and start with Task 1 — build all four Python scripts."
+To see the site locally, run this, then open <http://localhost:8080>:
 
-## Step 4 — Add GitHub Secrets (after scripts are built)
+```bash
+python -m http.server 8080 --directory web
+```
 
-Before the GitHub Action can run, you need 3 secrets in your repo:
+Before changing anything, read [CLAUDE.md](CLAUDE.md): it has the release steps
+and the parts of the code that look odd but must stay as they are.
 
-1. Go to your repo on GitHub
-2. Settings → Secrets and variables → Actions
-3. Add these three:
+## Cart-fill shortcut (optional)
 
-| Name | Value |
-|---|---|
-| `SENDGRID_API_KEY` | Your SendGrid API key |
-| `EMAIL_RECIPIENT` | The email address to receive picks |
-| `EMAIL_SENDER` | Your verified sender email in SendGrid |
+`Fill Powerball Numbers.command` opens a browser and puts Thursday's emailed
+games in your Oz Lotteries cart. You check them and pay yourself.
 
-### Getting a SendGrid API key (free):
-1. Sign up at sendgrid.com (free tier = 100 emails/day)
-2. Go to Settings → API Keys → Create API Key
-3. Choose **Restricted Access** → enable only **Mail Send**
-4. Copy the key — you only see it once!
-5. In SendGrid: go to Settings → Sender Authentication → verify your sender email
+```bash
+playwright install chromium
+cp .env.example .env
+```
 
-## Step 5 — Enable GitHub Pages
+Then open `.env` and fill in your Oz Lotteries login. Git ignores that file, so
+it stays on your Mac. To try it without opening a browser:
 
-Once the web page is built (Task 2) — using your custom domain `thursdaynumbers.com`:
-1. Repo → Settings → Pages
-2. Source: Deploy from branch → `main` → `/web` folder
-3. Custom domain → enter `thursdaynumbers.com`
-4. Tick "Enforce HTTPS" once the SSL certificate is issued (takes ~5 min)
-5. Your site will be live at: `https://thursdaynumbers.com`
+```bash
+python scripts/automate_picks.py --dry-run
+```
 
-See the Cloudflare DNS setup section in `CLAUDE.md` for the exact DNS records to add.
+It only accepts picks from today's email, so it stops with a message on any
+other day.
 
----
+## Where everything lives
 
-That's it. Claude Code + CLAUDE.md will handle the rest.
+| Service | What it does | Keys and settings |
+|---|---|---|
+| GitHub Actions | Sends the email, fetches draws, runs the tests | `BREVO_API_KEY`, `EMAIL_RECIPIENT` and `EMAIL_SENDER`, under repo **Settings > Secrets and variables > Actions** |
+| Brevo | Delivers the email | API key and verified sender ([README, step 2](README.md#2-get-a-brevo-api-key-free-forever)) |
+| Cloudflare Pages | Hosts the site; deploys on every push to `main` | No build command, output folder `web` ([README, step 4](README.md#4-deploy-with-cloudflare-pages)) |
+| Cloudflare Worker | Starts the email and the draw update on time | `GITHUB_TOKEN`, stored only in Cloudflare ([cron-worker/README.md](cron-worker/README.md)) |
+
+**The Worker's GitHub token expires**, after a year if you followed the guide.
+GitHub emails you first. To replace it, follow
+[When the token expires](cron-worker/README.md#when-the-token-expires). If you're
+away from your Mac, you can paste the new token into Cloudflare's website
+instead: **Workers & Pages > thursday-numbers-cron > Settings > Variables and
+Secrets**. Edit `GITHUB_TOKEN`, keep the type as **Secret**, then **Deploy**.
+
+## Your own copy
+
+Follow [Setting up your own fork](README.md#setting-up-your-own-fork) in the
+README, then:
+
+1. Open your fork's **Actions** tab and enable workflows. GitHub turns them off
+   in new forks.
+2. Set up the Worker with [cron-worker/README.md](cron-worker/README.md). First
+   change `REPO` in `cron-worker/src/lib.js` to your fork, and the same address
+   in `cron-worker/test/index.test.js`.
+3. Replace `thursdaynumbers.com` with your own address in `web/index.html`,
+   `web/robots.txt`, `web/sitemap.xml`, `scripts/check_live.py` and
+   `scripts/email_picks.py`.

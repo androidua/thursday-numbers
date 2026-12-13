@@ -16,7 +16,7 @@ The project lives at:
 
 ## Current Version
 
-**v1.10.0** — see `web/VERSION` file.
+**v1.10.1** — see `web/VERSION` file.
 
 ---
 
@@ -94,6 +94,7 @@ Two separate GitHub Actions workflows run on schedule:
 thursday-numbers/
 ├── CLAUDE.md                              ← this file
 ├── README.md                              ← public-facing project description
+├── SETUP.md                               ← new-Mac setup, where each key lives, running a fork (rewritten v1.10.1)
 ├── requirements.txt                       ← Python dependencies
 ├── requirements-dev.txt                   ← dev-only dependencies (pytest)
 ├── Fill Powerball Numbers.command         ← macOS double-clickable shortcut → scripts/automate_picks.py (clears orphaned index.lock, syncs, then fills)
@@ -287,7 +288,7 @@ This is a **public GitHub repo**. All web assets are intentionally public — no
 | Canonical URL | `index.html` | `<link rel="canonical" href="https://thursdaynumbers.com/">` |
 | Open Graph tags | `index.html` | `og:title`, `og:description`, `og:url`, `og:type`, `og:site_name`, `og:locale` |
 | Twitter Card | `index.html` | `twitter:card=summary`, title, description |
-| Schema.org JSON-LD | `index.html` | `WebApplication` type, applicationCategory, free offer |
+| Schema.org JSON-LD | `index.html` | `WebApplication` type, applicationCategory, free offer. `FAQPage` was removed in v1.10.1: structured data must match text visitors can see, so don't re-add it without a visible FAQ |
 | `<h1>` heading | `index.html` | Header logo promoted from `<div>` to `<h1>` |
 | `robots.txt` | `web/robots.txt` | Allows all crawlers; references sitemap |
 | `sitemap.xml` | `web/sitemap.xml` | Single URL, `changefreq=weekly` |
@@ -303,6 +304,7 @@ This is a **public GitHub repo**. All web assets are intentionally public — no
 | Permissions-Policy | `web/_headers` | Blocks camera, mic, geolocation, payment, USB, fullscreen |
 | HSTS | `web/_headers` | `max-age=31536000; includeSubDomains` (supplementary to Cloudflare's own HSTS) |
 | SRI on Chart.js | `index.html` | `integrity="sha384-..."` + `crossorigin="anonymous"` — CDN tampering protection |
+| Dependabot alerts | GitHub repo settings | On since v1.10.1. Alerts only; automatic fix PRs are off |
 | No inline styles | `app.js` + `style.css` | Inline styles replaced with CSS classes; enables clean CSP without `unsafe-inline` |
 
 ### SRI maintenance rule
