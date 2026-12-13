@@ -37,3 +37,26 @@ def test_generated_games_satisfy_all_invariants():
         for j in range(i + 1, 18):
             shared = set(games[i]["main"]) & set(games[j]["main"])
             assert len(shared) <= 4, f"games {i+1} and {j+1} share {len(shared)} balls"
+
+
+# ── fairness test calibration (v1.10.0) ──────────────────────────────────────
+
+def test_fairness_statistic_averages_34_for_a_fair_draw():
+    # 7 different balls per draw make the counts more even than the textbook test
+    # assumes. Without the correction this average is 28 and p-values are too high.
+    rng = random.Random("fair-draws")
+    stats = []
+    for _ in range(400):
+        counts = {b: 0 for b in range(1, 36)}
+        for _ in range(450):
+            for b in rng.sample(range(1, 36), 7):
+                counts[b] += 1
+        stats.append(generate_picks.compute_chi_squared(counts, 450, 35, 7)[0])
+    assert 32.5 < sum(stats) / len(stats) < 35.5
+
+
+def test_powerball_fairness_test_needs_no_correction():
+    counts = {b: 22 for b in range(1, 21)}
+    counts[1], counts[2] = 32, 12
+    stat, _ = generate_picks.compute_chi_squared(counts, 440, 20, 1)
+    assert abs(stat - 200 / 22) < 1e-9

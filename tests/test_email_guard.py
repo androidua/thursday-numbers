@@ -147,6 +147,40 @@ def test_main_skips_without_failing_the_job(tmp_path, monkeypatch):
     assert output.read_text() == "send=false\n"
 
 
+# ─── A missed Thursday must not look like a normal skip (v1.10.0) ────────────
+
+def run_main(monkeypatch, history, now, event="schedule"):
+    for var in ("FORCE", "GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(email_guard, "load_history", lambda: history)
+    return email_guard.main(["--event", event], now=now)
+
+
+def test_the_missed_email_of_10_december_fails_the_run(monkeypatch, capsys):
+    # What really happened: nothing sent on the day, then GitHub's backup started
+    # at 17:58 UTC (4:58am Friday in Sydney), skipped, and showed green.
+    history = [entry("2026-12-03T05:25:52", seed="2026-12-03-450")]
+    assert run_main(monkeypatch, history, utc(2026, 12, 10, 17, 58)) == 1
+    out = capsys.readouterr().out
+    assert "MISSED" in out and "2026-12-10" in out
+    assert "::error" in out  # shows as an annotation on the run
+
+
+def test_a_backup_that_starts_a_day_late_still_reports_the_missed_thursday(monkeypatch):
+    history = [entry("2026-12-03T05:25:52")]
+    assert run_main(monkeypatch, history, utc(2026, 12, 11, 4, 0)) == 1
+
+
+def test_a_late_backup_is_green_when_that_thursdays_email_went_out(monkeypatch):
+    history = [entry("2026-12-10T03:07:41")]
+    assert run_main(monkeypatch, history, utc(2026, 12, 10, 17, 58)) == 0
+    assert run_main(monkeypatch, history, utc(2026, 12, 11, 4, 0)) == 0
+
+
+def test_a_manual_test_run_on_another_day_stays_green(monkeypatch):
+    assert run_main(monkeypatch, [], utc(2026, 12, 14, 3, 7), event="workflow_dispatch") == 0
+
+
 # ─── The workflow wiring the guard depends on ────────────────────────────────
 
 WORKFLOW = (ROOT / ".github" / "workflows" / "email-picks.yml").read_text()

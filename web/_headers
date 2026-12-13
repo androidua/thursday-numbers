@@ -9,10 +9,12 @@
   Referrer-Policy: strict-origin-when-cross-origin
 
   # Restrict browser feature/API access to only what the app needs
-  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=(), fullscreen=()
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), fullscreen=()
 
   # Content Security Policy
-  # - script-src: local JS + Chart.js CDN only
+  # - script-src: local JS, Chart.js CDN, and Cloudflare Web Analytics (added to
+  #               the page at the edge; it reports to our own /cdn-cgi/rum, which
+  #               connect-src 'self' already allows)
   # - style-src:  local CSS only (no inline styles in use)
   # - img-src:    local only. `data:` was dropped in v1.8.4 when the inline
   #               data-URI emoji favicon was replaced by /favicon.svg. The site
@@ -21,7 +23,7 @@
   # - connect-src: local fetch() calls only (draws JSON, picks JSON, VERSION)
   # - object-src: explicit deny (redundant with default-src 'none' but auditor-friendly)
   # - frame-ancestors: deny all iframing (duplicates X-Frame-Options for modern browsers)
-  Content-Security-Policy: default-src 'none'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'
+  Content-Security-Policy: default-src 'none'; script-src 'self' https://cdn.jsdelivr.net https://static.cloudflareinsights.com; style-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'
 
   # HTTPS enforcement (supplementary — Cloudflare also enforces this at the edge)
   # preload: submittable to hstspreload.org for browser-native HSTS preloading
@@ -51,7 +53,7 @@
 /picks/*.json
   Cache-Control: public, max-age=300, stale-while-revalidate=86400
 
-# Scoreboard regenerates Thursday evening AEST after each draw
+# Scoreboard regenerates early on Friday, after each Thursday draw
 /scoreboard.json
   Cache-Control: public, max-age=300, stale-while-revalidate=86400
 

@@ -16,7 +16,7 @@ The project lives at:
 
 ## Current Version
 
-**v1.9.2** — see `web/VERSION` file.
+**v1.10.0** — see `web/VERSION` file.
 
 ---
 
@@ -69,20 +69,20 @@ Two separate GitHub Actions workflows run on schedule:
 - **Primary:** the Cloudflare Worker in `cron-worker/` calls GitHub's `workflow_dispatch` API at 2:07pm Sydney. Cloudflare crons are UTC-only, so it fires at `7 3,4 * * THU` and acts only on the slot that is 2pm in Sydney.
 - **Backup:** GitHub's own `cron: '7 14 * * 4'` + `timezone: "Australia/Sydney"` (v1.8.8). Best-effort: 3-6h late through Nov 2026, never fired on 2026-11-26 or 2026-12-03.
 
-0. Runs `scripts/email_guard.py` first. It skips the run (green, with the reason in the job summary) if a `source: "cron"` entry from today's UTC date is already in `picks_history.json`, or if it isn't Thursday in both Sydney and UTC. The `force` input on manual runs overrides both. Every later step carries `if: steps.guard.outputs.send == 'true'`, and checkout uses `ref: main` so a run queued behind another sees its commit
+0. Runs `scripts/email_guard.py` first. It skips the run (green, with the reason in the job summary) if a `source: "cron"` entry from today's UTC date is already in `picks_history.json`, or if it isn't Thursday in both Sydney and UTC. The `force` input on manual runs overrides both. Every later step carries `if: steps.guard.outputs.send == 'true'`, and checkout uses `ref: main` so a run queued behind another sees its commit. Since v1.10.0 the guard **fails the run** when GitHub's backup starts too late to send and that Thursday has no email at all, so GitHub emails the failure (on 2026-12-10 that case showed green and went unnoticed)
 1. Runs `scripts/generate_picks.py` — generates 18 fresh games (EWMA-weighted, full coverage, 18 distinct PBs)
-2. Runs `scripts/email_picks.py` — sends HTML email via Brevo
+2. Runs `scripts/email_picks.py` — sends HTML email via Brevo. Adds a note near the top when the backup schedule (not the Worker) started the run, the only visible sign that the Worker's token has expired
 3. Commits `web/picks/picks_history.json` if updated — consumed by `score_history.py` (Scoreboard) and `automate_picks.py` (cart fill); NOT fetched by the web frontend
 
-**`powerball-update.yml`** — Thursday 18:00 UTC (= Friday 4am AEST / 5am AEDT):
+**`powerball-update.yml`**: started two ways since v1.10.0. The same Worker dispatches it at Thursday 19:07 UTC (= Friday 5:07am AEST / 6:07am AEDT). GitHub's own `0 18 * * 4` schedule stays as backup and free retry (it ran ~15h late on 2026-12-04 and 2026-12-11). Running twice is harmless: the second run commits nothing.
 1. Runs `scripts/scrape.py` — fetches any new draws since last recorded from Lotterywest's CSV, falling back to australia.national-lottery.com per date (stops at the first failed Thursday, or a draw-number mismatch, to keep numbering contiguous)
-2. Runs `scripts/score_history.py` — rescores picks history → `web/scoreboard.json`
-3. Updates `web/sitemap.xml` lastmod
+2. Runs `scripts/score_history.py` — rescores picks history → `web/scoreboard.json` (left untouched when the scores haven't changed)
+3. Updates `web/sitemap.xml` lastmod, only when a new draw arrived
 4. Commits `web/data/powerball_draws.json`, `web/scoreboard.json`, `web/sitemap.xml` if changed
 5. Runs `scripts/check_data.py --strict` AFTER the commit — a stale or corrupt data file turns the workflow red (GitHub emails on failure) without blocking the data commit
-6. Cloudflare Pages auto-deploys on every push to `main`
+6. Runs `scripts/check_live.py` last — waits up to 5 minutes for the live site to show the newest draw, then fails the run. Cloudflare Pages auto-deploys on every push to `main` but tells nobody when a deploy fails
 
-**Why the two-workflow split?** Email sends *before* the draw (2pm) using prior data. Scrape runs *after* the draw (4am next day) to capture results. These are deliberately separate cron jobs.
+**Why the two-workflow split?** Email sends *before* the draw (2pm) using prior data. Scrape runs *after* the draw (early the next morning) to capture results. These are deliberately separate cron jobs.
 
 **Actions versions (Node.js 24):** `actions/checkout@v5`, `actions/setup-python@v6`
 
@@ -99,13 +99,13 @@ thursday-numbers/
 ├── Fill Powerball Numbers.command         ← macOS double-clickable shortcut → scripts/automate_picks.py (clears orphaned index.lock, syncs, then fills)
 ├── .github/
 │   └── workflows/
-│       ├── powerball-update.yml           ← GitHub Actions scrape (Thursday 18:00 UTC = Friday 4am AEST)
+│       ├── powerball-update.yml           ← GitHub Actions scrape (early Friday Sydney time; Worker-dispatched, schedule as backup)
 │       ├── email-picks.yml               ← GitHub Actions email (Thursday 2pm Sydney time; Worker-dispatched, schedule as backup)
 │       └── tests.yml                      ← CI: pytest + Worker `node --test` on every human push
-├── cron-worker/                           ← Cloudflare Worker: starts email-picks.yml on time (v1.9.0); deployed by hand with `npx wrangler deploy`, NOT by pushing
-│   ├── wrangler.jsonc                     ← name, `7 3,4 * * THU` cron, no public URL, logs on
+├── cron-worker/                           ← Cloudflare Worker: starts email-picks.yml (v1.9.0) and powerball-update.yml (v1.10.0) on time; deployed by hand with `npx wrangler deploy`, NOT by pushing
+│   ├── wrangler.jsonc                     ← name, `7 3,4 * * THU` (email) + `7 19 * * THU` (draws) crons, no public URL, logs on
 │   ├── src/index.js                       ← scheduled() handler; must export ONLY the default handler
-│   ├── src/lib.js                         ← Sydney-time check + GitHub dispatch with retry
+│   ├── src/lib.js                         ← which workflow is due (Sydney-time check) + GitHub dispatch with retry
 │   ├── test/index.test.js                 ← node:test suite (DST walk, schedule consistency, dispatch)
 │   └── README.md                          ← one-time setup: token, deploy, test, token renewal
 ├── scripts/
@@ -118,11 +118,13 @@ thursday-numbers/
 │   ├── automate_picks.py                  ← Playwright: log in to ozlotteries.com, fill 18 games, stop at cart (v1.7.0+); refuses anything but today's emailed picks (v1.8.2)
 │   ├── run_all.py                         ← entry point: scrape → generate → email
 │   ├── check_data.py                      ← data integrity + freshness validation (v1.8.0; --strict in CI)
+│   ├── check_live.py                      ← confirms the live site shows the newest draw (v1.10.0)
 │   └── bump_version.py                    ← updates every version stamp atomically (v1.8.0)
 ├── tests/                                 ← pytest suite (run: pytest -q); CI via .github/workflows/tests.yml
 └── web/                                   ← served by Cloudflare Pages
     ├── VERSION                            ← current version number (read by app.js)
     ├── index.html                         ← static site
+    ├── 404.html                           ← served with a real 404 status for unknown addresses (v1.10.0)
     ├── app.js                             ← vanilla JS analyser (loads data via fetch)
     ├── style.css                          ← dark-themed styles
     ├── _headers                           ← Cloudflare Pages HTTP security headers (CSP, HSTS, etc.)
@@ -189,8 +191,8 @@ Two-phase EWMA generator (v1.5.16/17 replaced the original top-10-main/top-5-PB 
 - **Phase 2 (games 6–18):** EWMA-weighted sampling; a candidate is rejected if it shares >4 mains with any existing game
 - **Powerballs:** 18 distinct PBs pre-sampled without replacement (18/20 = 90% weekly PB coverage)
 - **Determinism:** seed `YYYY-MM-DD-<draw count>` (v1.6.0); `source: "cron" | "local"` provenance (v1.8.0)
-- **Honesty check:** chi-squared uniformity test attached to every entry — `freq_significant` has been false on all real data (observed frequencies are consistent with a fair draw), so the "hot" labels are presentation, not signal
-- **Structure rationale** (audited v1.8.1 with a 1M-week Monte Carlo of this module): per-game odds are strategy-invariant (1 in 44); the coverage + diversity + PB-spread structure maximises P(≥1 prize per week) ≈ 40%, vs ≈16% for the old concentrated pool, at identical expected value
+- **Honesty check:** chi-squared uniformity test attached to every entry, scaled by 34/28 since v1.10.0 because 7 balls are drawn without replacement (entries before that show a lower χ² and a higher p) — `freq_significant` has been false on all real data (observed frequencies are consistent with a fair draw), so the "hot" labels are presentation, not signal
+- **Structure rationale** (audited v1.8.1 with a 1M-week Monte Carlo of this module): per-game odds are strategy-invariant (1 in 44); P(≥1 prize per week) ≈ 40%, vs ≈16% for the old concentrated pool and ≈34% for 18 random games, at identical expected value. Re-checked in Dec 2026: the gain comes from the 18 distinct Powerballs (random mains with distinct PBs also give ≈40%); main-ball coverage adds variety, not odds
 
 Output format per run:
 ```json
@@ -205,8 +207,8 @@ Output format per run:
   "hot_main_balls": [1, 12, 15, 17, 22, 25, 27, 30, 32, 34],
   "hot_powerballs": [10, 14, 17, 18, 20],
   "freq_significant": false,
-  "chi2_main": 21.6,
-  "chi2_main_p": 0.951,
+  "chi2_main": 26.23,
+  "chi2_main_p": 0.8272,
   "chi2_pb": 23.49,
   "chi2_pb_p": 0.2165,
   "games": [
@@ -294,11 +296,11 @@ This is a **public GitHub repo**. All web assets are intentionally public — no
 ### Security implemented
 | Header / Feature | Where | Detail |
 |---|---|---|
-| Content-Security-Policy | `web/_headers` | `default-src 'none'`; allows only local scripts/styles, jsDelivr CDN, same-origin fetch. `img-src` is `'self'` only — `data:` was dropped in v1.8.4 when the inline data-URI emoji favicon was replaced by `/favicon.svg`. The site loads no other images, so don't re-add `data:` without a real consumer. |
+| Content-Security-Policy | `web/_headers` | `default-src 'none'`; allows only local scripts/styles, jsDelivr CDN, Cloudflare Web Analytics (`static.cloudflareinsights.com`, v1.10.0; it reports to same-origin `/cdn-cgi/rum`), same-origin fetch. `img-src` is `'self'` only — `data:` was dropped in v1.8.4 when the inline data-URI emoji favicon was replaced by `/favicon.svg`. The site loads no other images, so don't re-add `data:` without a real consumer. |
 | X-Frame-Options | `web/_headers` | `DENY` — prevents all iframe embedding (clickjacking) |
 | X-Content-Type-Options | `web/_headers` | `nosniff` — prevents MIME-type confusion attacks |
 | Referrer-Policy | `web/_headers` + `index.html` | `strict-origin-when-cross-origin` |
-| Permissions-Policy | `web/_headers` | Blocks camera, mic, geolocation, payment, USB, FLoC |
+| Permissions-Policy | `web/_headers` | Blocks camera, mic, geolocation, payment, USB, fullscreen |
 | HSTS | `web/_headers` | `max-age=31536000; includeSubDomains` (supplementary to Cloudflare's own HSTS) |
 | SRI on Chart.js | `index.html` | `integrity="sha384-..."` + `crossorigin="anonymous"` — CDN tampering protection |
 | No inline styles | `app.js` + `style.css` | Inline styles replaced with CSS classes; enables clean CSP without `unsafe-inline` |
@@ -321,11 +323,11 @@ Current hash: `sha384-e6nUZLBkQ86NJ6TVVKAeSaK8jWa3NhkYWZFomE39AvDbQWeie9PlQqM3pm
 |---|---|---|
 | Hosting | Cloudflare Pages | Domain is on Cloudflare; auto-deploys on push; no A record setup needed |
 | Email | Brevo REST API (via `requests`) | Free forever (300/day); no SDK needed; API key safe for public repos |
-| Email trigger | Cloudflare Worker cron → `workflow_dispatch` (v1.9.0), GitHub `schedule:` kept as backup, `email_guard.py` dedupes | GitHub schedules are best-effort and were skipping whole Thursdays; Cloudflare crons are on time and dispatched runs start in seconds. The backup covers a Worker or token failure, and the guard turns "two triggers" into "one email" |
+| Workflow triggers | Cloudflare Worker cron → `workflow_dispatch` (email v1.9.0, draws v1.10.0), GitHub `schedule:` kept as backup, `email_guard.py` dedupes the email | GitHub schedules are best-effort and were skipping whole Thursdays; Cloudflare crons are on time and dispatched runs start in seconds. The backup covers a Worker or token failure, and the guard turns "two triggers" into "one email" |
 | Email schedule | Thursday 2pm Sydney via `timezone: "Australia/Sydney"` (`email-picks.yml`, v1.8.8) | Sends picks before that evening's draw; the timezone key tracks AEST/AEDT. Minute 7, off the top of the hour: the old midnight-UTC slot was GitHub's busiest and ran up to ~6h late. The UTC date stays Thursday in both seasons, which the seed and the cart-fill "dated today" gate rely on |
-| Scrape schedule | Thursday 18:00 UTC (`powerball-update.yml`) | Friday 4am AEST — after draw results are published |
+| Scrape schedule | Worker at Thursday 19:07 UTC, GitHub backup at 18:00 UTC (`powerball-update.yml`) | Early Friday in Sydney, after draw results are published. The late backup doubles as a retry |
 | Draw source | Lotterywest's official CSV first, australia.national-lottery.com per-date fallback (v1.9.1) | The page site began blocking GitHub runners in Dec 2026. Lotterywest is the official operator's data, one request per run, and its draw numbers let the scraper prove contiguity |
-| Number strategy | EWMA-weighted coverage portfolio (v1.5.16/17): all 35 mains covered, 18 distinct PBs, ≤4-ball inter-game overlap, split-pot prior (v1.5.23) | Per-game odds are fixed at 1-in-44 regardless of numbers — the structure instead maximises P(≥1 prize per week) (~40% vs ~16% for the old top-10/top-5 hot pool) at identical EV |
+| Number strategy | EWMA-weighted coverage portfolio (v1.5.16/17): all 35 mains covered, 18 distinct PBs, ≤4-ball inter-game overlap, split-pot prior (v1.5.23) | Per-game odds are fixed at 1-in-44 regardless of numbers — the structure raises P(≥1 prize per week) (~40% vs ~16% for the old top-10/top-5 hot pool) at identical EV. The distinct Powerballs do that; the split-pot prior is worth under 1% per win |
 | Games per run | 18 | User buys 18 standard games per draw |
 | Web framework | Vanilla JS + Chart.js CDN | No build step; Cloudflare Pages serves static files directly |
 | Data storage | JSON files in repo | Simple, version-controlled, human-readable diffs |
@@ -363,6 +365,7 @@ Current hash: `sha384-e6nUZLBkQ86NJ6TVVKAeSaK8jWa3NhkYWZFomE39AvDbQWeie9PlQqM3pm
 - **Never fetch `style.css?v=X.X.X` / `app.js?v=X.X.X` to verify a deploy until `/VERSION` already reports the new version.** Cloudflare caches per exact URL including the query string, with `max-age` in the hours. Requesting the *new* versioned URL while the origin still serves the *old* build writes stale content into the edge cache under the new key — pinning the very URL `index.html` references to pre-deploy assets for the full TTL, and defeating the cache-bust entirely. This happened in v1.8.5: a verification curl fired ~20s after the push, and the site then served new HTML with old CSS (which looks *more* broken than not deploying at all, since new markup meets missing rules).
   **Correct order:** poll `/VERSION` until it flips → confirm the origin is current by fetching the asset with a *throwaway* query string (`style.css?zzz=<random>`, its own cache key, harmless to poison) → only then touch the real versioned URL. To recover from a poisoned key: purge that URL in the Cloudflare dashboard, or ship the next patch version so the URL changes.
 - **After every visible fix, hard-refresh the live site** — Cloudflare Pages deploys in seconds, but iOS Safari aggressively caches `style.css` / `app.js` until next reload. The cache-bust query strings in `<link>` and `<script>` (bumped per release) are what makes returning users see the fix. If a user reports a fix isn't live, check the deployed `/VERSION` and the live CSS contents before re-debugging — it's usually their cache.
+- **Keep the loading placeholders in step with the panels**: `.ball-standin` spans in `index.html` and the `min-height`s on `.chi-note:empty` / `#latest-draw-info` hold space until `app.js` fills them. They took mobile layout shift from 0.27 to 0.
 - **If upgrading Chart.js**, recompute the SRI hash (see SRI maintenance rule above) and update `integrity` in `index.html`
 - **Do not add a `?v=X.X.X` cache-bust to the favicon/icon links** — the CSS and JS query strings are managed by `bump_version.py` and enforced by `tests/test_version_consistency.py`; an icon stamp neither of them knows about would silently drift out of sync on the next release. Icons carry a 1-week `Cache-Control` in `web/_headers` instead. If an icon ever changes, rename the file or purge the Cloudflare cache.
 - **Never put a `background-clip: text` gradient on an element that also contains emoji** — `-webkit-text-fill-color: transparent` suppresses a colour emoji's own bitmap, so the gradient shows through its silhouette and the emoji renders as a flat blob. This is what made the header 🎱 a plain orange circle until v1.8.5. Scope the effect to a span wrapping only the words (`.header-logo-text`), and keep decorative emoji in a sibling span marked `aria-hidden="true"`.
@@ -375,8 +378,9 @@ Current hash: `sha384-e6nUZLBkQ86NJ6TVVKAeSaK8jWa3NhkYWZFomE39AvDbQWeie9PlQqM3pm
 - **For Playwright/DOM-integration bugs, inspect the live target before iterating** — v1.7.11-15 shipped five failed patches for the cart-fill because no one verified `pbsChecked` actually changed after a PB click. Use the Playwright MCP (`browser_navigate`, `browser_evaluate`) to read real state before forming a hypothesis.
 - **Run `pytest -q` before every push** — the suite covers scraper parsing/numbering, scorer division mapping and dedupe, generator invariants, data validation, and version-stamp consistency
 - **Use `python scripts/bump_version.py X.Y.Z` for version bumps** — it updates `web/VERSION`, both cache-bust query strings, the footer fallback, the README badge, and the CLAUDE.md version line atomically, and aborts if any stamp is missing. The changelog entry and git tag remain manual.
-- **The email workflow has two triggers on purpose** (v1.9.0): the Cloudflare Worker is primary, GitHub's `schedule:` is the backup. Don't remove the backup because the Worker exists, and don't remove `email_guard.py` because duplicates "rarely happen": on any week GitHub's schedule does fire, it duplicates the Worker's run. Any new step added after the guard in `email-picks.yml` needs `if: steps.guard.outputs.send == 'true'`; `tests/test_email_guard.py` fails otherwise.
+- **Both scheduled workflows have two triggers on purpose** (email v1.9.0, draws v1.10.0): the Cloudflare Worker is primary, GitHub's `schedule:` is the backup. Don't remove the backup because the Worker exists, and don't remove `email_guard.py` because duplicates "rarely happen": on any week GitHub's schedule does fire, it duplicates the Worker's run. Any new step added after the guard in `email-picks.yml` needs `if: steps.guard.outputs.send == 'true'`; `tests/test_email_guard.py` fails otherwise.
 - **The send time lives in three places**: `SEND_HOUR_SYDNEY` in `cron-worker/src/lib.js`, the UTC hours in `cron-worker/wrangler.jsonc`, and the backup cron in `email-picks.yml`. The Worker tests fail if they disagree. Never go earlier than 11:07am Sydney: before that the UTC date is still Wednesday in AEDT, and the seed, scorer and cart-fill gate all key on the UTC date.
+- **Writing the Worker is not deploying it.** v1.9.0 shipped the code but nobody ran `wrangler deploy`, so the 2026-12-10 email never went out. Confirm with `npx wrangler deployments list` in `cron-worker/`, and that `npx wrangler secret list` shows `GITHUB_TOKEN`.
 - **Pushing to `main` does not deploy `cron-worker/`**: Cloudflare Pages only serves `web/`. After changing anything in `cron-worker/`, the user must run `npx wrangler deploy` from that folder. Say so whenever you change it.
 - **`cron-worker/src/index.js` must export only the default handler.** The Workers runtime treats every named export of the main module as an entry point and refuses to start if one is a plain value (found in v1.9.0 with `export const REPO`; plain Node tests did not catch it). Put helpers and constants in `src/lib.js`, and smoke-test changes with `npx wrangler dev --test-scheduled`, not just `node --test`.
 - **The Worker's GitHub token only ever lives in Cloudflare** (`npx wrangler secret put GITHUB_TOKEN`): fine-grained, this repo only, Actions read/write. `cron-worker/.dev.vars*` is gitignored; never write the token into a file in the repo.

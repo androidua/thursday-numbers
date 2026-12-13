@@ -27,6 +27,17 @@ MAIN_COLOUR = "#6366f1"
 PB_COLOUR   = "#a855f7"
 
 
+# Shown in the email when GitHub's backup schedule started the run. The Worker
+# normally gets there first, so this means it didn't: most likely its GitHub
+# token expired. Without the note a late backup email looks like any other.
+BACKUP_NOTE = ("Sent by the backup schedule: the on-time Cloudflare trigger didn't start "
+               "this run. Check the Worker and its GitHub token (cron-worker/README.md).")
+
+
+def backup_note():
+    return BACKUP_NOTE if os.environ.get("GITHUB_EVENT_NAME") == "schedule" else ""
+
+
 def load_latest_picks():
     if not PICKS_FILE.exists():
         print("ERROR: No picks file found. Run generate_picks.py first.", file=sys.stderr)
@@ -51,7 +62,7 @@ def ball_html(number, colour, size=38):
     return f'<span class="ball" style="{span_style}">{number}</span>'
 
 
-def build_html(picks):
+def build_html(picks, note=""):
     draw_date   = picks["generated_at"][:10]
     draws_count = picks["draws_analysed"]
     data_range  = picks["data_range"]
@@ -71,6 +82,9 @@ def build_html(picks):
     rows_html = "\n".join(rows)
     hot_main = ", ".join(str(b) for b in picks["hot_main_balls"])
     hot_pb   = ", ".join(str(b) for b in picks["hot_powerballs"])
+    note_html = (f'<p style="margin:12px 0 0;padding:10px 12px;background:#fff7ed;'
+                 f'border:1px solid #fdba74;border-radius:6px;font-size:13px;color:#7c2d12;">'
+                 f'⚠️ {note}</p>') if note else ""
 
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -114,7 +128,7 @@ def build_html(picks):
             📊 Analysis based on <strong>{draws_count} draws</strong> ({data_range})<br>
             🔥 Hot main balls: <strong>{hot_main}</strong><br>
             🔮 Hot Powerballs: <strong>{hot_pb}</strong>
-          </p>
+          </p>{note_html}
         </td></tr>
 
         <!-- Table header -->
@@ -158,13 +172,14 @@ def build_html(picks):
 </html>"""
 
 
-def build_plaintext(picks):
+def build_plaintext(picks, note=""):
     draw_date = picks["generated_at"][:10]
     lines = [
         f"🎱 Your Powerball Picks — Draw week of {draw_date}",
         f"Analysis: {picks['draws_analysed']} draws ({picks['data_range']})",
         f"Hot main balls: {picks['hot_main_balls']}",
         f"Hot Powerballs: {picks['hot_powerballs']}",
+        *(["", f"NOTE: {note}"] if note else []),
         "",
         "Your 18 games:",
         "-" * 50,
@@ -237,8 +252,9 @@ def main():
     picks = load_latest_picks()
     print(f"  Loaded picks generated at {picks['generated_at']}")
 
-    html_body = build_html(picks)
-    text_body = build_plaintext(picks)
+    note = backup_note()
+    html_body = build_html(picks, note)
+    text_body = build_plaintext(picks, note)
 
     if args.dry_run:
         print("\n--- Plain text version ---")

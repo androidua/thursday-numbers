@@ -4,7 +4,15 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import worker from "../src/index.js";
-import { SEND_HOUR_SYDNEY, dispatchWithRetry, dispatchWorkflow, isSendTime } from "../src/lib.js";
+import {
+  DRAW_WORKFLOW,
+  EMAIL_WORKFLOW,
+  SEND_HOUR_SYDNEY,
+  dispatchWithRetry,
+  dispatchWorkflow,
+  isSendTime,
+  workflowDue,
+} from "../src/lib.js";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 
@@ -15,7 +23,7 @@ const wranglerConfig = JSON.parse(
     .filter((line) => !line.trim().startsWith("//"))
     .join("\n"),
 );
-const [workerCron] = wranglerConfig.triggers.crons;
+const [workerCron, drawCron] = wranglerConfig.triggers.crons;
 const [cronMinute, cronHours, , , cronDay] = workerCron.split(" ");
 const workerHoursUtc = cronHours.split(",").map(Number);
 
@@ -76,6 +84,31 @@ test("Worker and the GitHub backup schedule aim at the same time", () => {
   assert.equal(cronDay, "THU");
 });
 
+test("the draw update cron lands early on Friday in Sydney, summer and winter", () => {
+  const [minute, hour, , , day] = drawCron.split(" ");
+  assert.equal(day, "THU");
+  for (const date of ["2026-12-10", "2026-06-11"]) {
+    const slot = new Date(`${date}T${hour}:${minute.padStart(2, "0")}:00Z`);
+    assert.equal(workflowDue(slot), DRAW_WORKFLOW);
+    assert.match(
+      slot.toLocaleString("en-AU", { timeZone: "Australia/Sydney", weekday: "short", hour: "numeric" }),
+      /Fri.*[56]/,
+    );
+  }
+});
+
+test("each cron time starts the right workflow, and the spare slot starts nothing", () => {
+  assert.equal(workflowDue(new Date("2026-12-10T03:07:00Z")), EMAIL_WORKFLOW);
+  assert.equal(workflowDue(new Date("2026-12-10T04:07:00Z")), null);
+  assert.equal(workflowDue(new Date("2026-12-11T19:07:00Z")), null); // Friday UTC
+});
+
+test("both workflows exist and can be started by the API", () => {
+  for (const workflow of [EMAIL_WORKFLOW, DRAW_WORKFLOW]) {
+    assert.match(read(`../../.github/workflows/${workflow}`), /^  workflow_dispatch:/m);
+  }
+});
+
 test("the Worker has no public URL", () => {
   assert.equal(wranglerConfig.workers_dev, false);
   assert.equal(wranglerConfig.preview_urls, false);
@@ -86,7 +119,7 @@ test("the Worker has no public URL", () => {
 
 test("dispatch calls GitHub's workflow_dispatch API for main", async () => {
   const fetch = fakeFetch(204);
-  await dispatchWorkflow("tok", fetch);
+  await dispatchWorkflow("tok", EMAIL_WORKFLOW, fetch);
 
   assert.equal(fetch.calls.length, 1);
   const { url, options } = fetch.calls[0];
@@ -102,19 +135,19 @@ test("dispatch calls GitHub's workflow_dispatch API for main", async () => {
 
 test("retries when GitHub has a hiccup", async () => {
   const fetch = fakeFetch(502, 204);
-  const attempts = await dispatchWithRetry("tok", { fetchImpl: fetch, sleep: noSleep });
+  const attempts = await dispatchWithRetry("tok", EMAIL_WORKFLOW, { fetchImpl: fetch, sleep: noSleep });
   assert.equal(attempts, 2);
 });
 
 test("gives up after three tries if GitHub stays down", async () => {
   const fetch = fakeFetch(503);
-  await assert.rejects(dispatchWithRetry("tok", { fetchImpl: fetch, sleep: noSleep }), /HTTP 503/);
+  await assert.rejects(dispatchWithRetry("tok", EMAIL_WORKFLOW, { fetchImpl: fetch, sleep: noSleep }), /HTTP 503/);
   assert.equal(fetch.calls.length, 3);
 });
 
 test("does not retry a bad or expired token", async () => {
   const fetch = fakeFetch(401);
-  await assert.rejects(dispatchWithRetry("tok", { fetchImpl: fetch, sleep: noSleep }), /HTTP 401/);
+  await assert.rejects(dispatchWithRetry("tok", EMAIL_WORKFLOW, { fetchImpl: fetch, sleep: noSleep }), /HTTP 401/);
   assert.equal(fetch.calls.length, 1);
 });
 
@@ -131,6 +164,11 @@ test("handler dispatches at 2pm Sydney and stays quiet in the other slot", async
 
   await worker.scheduled({ scheduledTime: Date.parse("2026-12-10T03:07:00Z") }, env); // 2:07pm
   assert.equal(fetch.calls.length, 1);
+  assert.match(fetch.calls[0].url, /email-picks\.yml/);
+
+  await worker.scheduled({ scheduledTime: Date.parse("2026-12-10T19:07:00Z") }, env); // Friday 6:07am
+  assert.equal(fetch.calls.length, 2);
+  assert.match(fetch.calls[1].url, /powerball-update\.yml/);
 });
 
 test("handler fails loudly when the token secret is missing", async (t) => {

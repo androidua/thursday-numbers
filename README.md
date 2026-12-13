@@ -6,7 +6,7 @@ Statistical analysis of Australian Powerball historical draw data. Generates 18 
 
 🌐 **Live site:** [thursdaynumbers.com](https://thursdaynumbers.com) — hosted on Cloudflare Pages
 
-**Current version: v1.9.2**
+**Current version: v1.10.0**
 
 ---
 
@@ -16,7 +16,7 @@ Statistical analysis of Australian Powerball historical draw data. Generates 18 
 |---|---|
 | 📊 Web dashboard | Frequency charts, hot/cold numbers, recent trends, full draw history |
 | 🎯 Number picker | 18 games per run — EWMA-weighted with full ball coverage (7 main + 1 Powerball each) |
-| 🤖 Auto-update | GitHub Actions runs every Friday at 4am AEST; full pipeline runs every week |
+| 🤖 Auto-update | GitHub Actions fetches the results early every Friday (Sydney time) and checks they reached the live site |
 | 📧 Email delivery | HTML email via Brevo with all 18 games beautifully formatted |
 | 📂 Data | Complete draw history since May 1996, auto-appended weekly; analysis uses current-format draws (2018–present) |
 
@@ -28,7 +28,7 @@ Statistical analysis of Australian Powerball historical draw data. Generates 18 
 2. **Chi-squared test** — the dashboard shows whether observed frequencies significantly deviate from a fair uniform distribution. With ~415 draws the answer is typically "no" — hot/cold labels are entertainment, not prediction.
 3. **Greedy portfolio coverage (games 1–5)** — all 35 main balls are sampled without replacement in EWMA-probability order and partitioned into 5 games of 7, guaranteeing every ball appears at least once in the weekly batch.
 4. **Diverse fill (games 6–18)** — EWMA-weighted random sampling with pair-diversity rejection: no two games share more than 4 main balls, preventing redundant near-duplicate picks.
-5. **Powerball spread** — all 18 Powerballs are pre-sampled without replacement, so each weekly batch covers 18 of the 20 possible Powerballs. The coverage + diversity structure maximises the chance of winning *something* in a given week (~40%); it cannot and does not change the fixed per-game odds (1 in 44).
+5. **Powerball spread** — all 18 Powerballs are pre-sampled without replacement, so each weekly batch covers 18 of the 20 possible Powerballs. That spread is what gives about a 40% chance of winning *something* in a given week, against about 34% for 18 fully random games (simulated). The main-ball coverage adds variety, not odds. Nothing here changes the fixed per-game odds (1 in 44).
 
 > ⚠️ **Important disclaimer:** Powerball is a game of pure chance. Each draw is completely independent. Past frequencies have **zero** influence on future draws. This tool is for entertainment only. If gambling is causing you problems, contact [Gambling Help Online](https://www.gamblinghelponline.org.au) or call **1800 858 858**.
 
@@ -46,11 +46,13 @@ thursday-numbers/
 │   ├── score_history.py              ← Score emailed picks vs actual draws → scoreboard.json
 │   ├── automate_picks.py             ← Playwright cart-fill for ozlotteries.com
 │   ├── check_data.py                 ← Data integrity + freshness validation
+│   ├── check_live.py                 ← Confirms the live site shows the newest draw
 │   ├── bump_version.py               ← Atomic version-stamp updater
 │   └── run_all.py                    ← Full pipeline entry point
 ├── web/                              ← Served by Cloudflare Pages
 │   ├── VERSION                       ← Current version number
 │   ├── index.html                    ← Static site
+│   ├── 404.html                      ← Page for unknown addresses
 │   ├── app.js                        ← Vanilla JS analyser
 │   ├── style.css                     ← Dark-themed styles
 │   ├── _headers                      ← Cloudflare Pages HTTP security headers
@@ -62,10 +64,10 @@ thursday-numbers/
 │   └── picks/
 │       └── picks_history.json        ← Pick history log (scorer + cart-fill input)
 ├── .github/workflows/
-│   ├── powerball-update.yml          ← GitHub Actions scrape (Friday 4am AEST)
+│   ├── powerball-update.yml          ← GitHub Actions scrape (early Friday Sydney time)
 │   ├── email-picks.yml               ← GitHub Actions email (Thursday 2pm Sydney time)
 │   └── tests.yml                     ← CI: pytest + Worker tests on every push
-├── cron-worker/                      ← Cloudflare Worker that starts the email on time (see its README)
+├── cron-worker/                      ← Cloudflare Worker that starts both workflows on time (see its README)
 ├── tests/                            ← pytest suite
 ├── requirements-dev.txt
 └── requirements.txt
@@ -153,15 +155,17 @@ Two separate GitHub Actions workflows run on a schedule:
 **`email-picks.yml`**: Thursday 2:07pm Sydney time, started two ways:
 - **Primary:** a Cloudflare Worker ([`cron-worker/`](cron-worker/README.md)) asks GitHub to run the workflow at 2:07pm Sydney. Cloudflare's cron runs on time, and dispatched runs start within seconds.
 - **Backup:** GitHub's own schedule (cron `7 14 * * 4` with `timezone: Australia/Sydney`). GitHub treats schedules as best-effort, so this is often hours late or skipped entirely.
-- Whichever starts first sends. `scripts/email_guard.py` makes the other skip, and refuses to send outside Thursday. To resend by hand: **Actions → Email Powerball Picks → Run workflow**, tick **force**.
+- Whichever starts first sends. `scripts/email_guard.py` makes the other skip, and refuses to send outside Thursday. If the backup starts too late and nothing went out that Thursday, the run fails so GitHub emails you. To resend by hand: **Actions → Email Powerball Picks → Run workflow**, tick **force**.
 - Generates 18 fresh picks (EWMA-weighted, full coverage) from current draw data
 - Sends a formatted HTML email via Brevo
 - Commits updated `web/picks/picks_history.json` (consumed by the scorer and the cart-fill script; not fetched by the web app)
 
-**`powerball-update.yml`** — Friday 4am AEST (Thursday 18:00 UTC)
+**`powerball-update.yml`**: early Friday Sydney time, also started two ways:
+- **Primary:** the same Worker, at Thursday 19:07 UTC (Friday 5:07am AEST / 6:07am AEDT)
+- **Backup:** GitHub's own schedule, which often runs hours later and so doubles as a retry
 - Scrapes any new draws published after Thursday evening's draw
-- Commits updated `web/data/powerball_draws.json`
-- Cloudflare Pages auto-deploys on every push
+- Commits updated `web/data/powerball_draws.json`; Cloudflare Pages auto-deploys on every push
+- Fails (so GitHub emails you) if the draw is missing, or if it hasn't reached the live site within 5 minutes
 
 ---
 
@@ -203,7 +207,7 @@ All HTTP security headers are applied at the Cloudflare edge via `web/_headers`:
 | `X-Frame-Options` | `DENY` — prevents clickjacking |
 | `X-Content-Type-Options` | `nosniff` — prevents MIME-sniffing attacks |
 | `Referrer-Policy` | `strict-origin-when-cross-origin` |
-| `Permissions-Policy` | Disables camera, mic, geolocation, payment, USB, and FLoC |
+| `Permissions-Policy` | Disables camera, mic, geolocation, payment, USB, and fullscreen |
 | `Strict-Transport-Security` | `max-age=31536000; includeSubDomains` — enforces HTTPS |
 
 Additional hardening:
@@ -228,6 +232,20 @@ Additional hardening:
 ---
 
 ## Changelog
+
+### v1.10.0
+A reliability, accuracy and accessibility release, from a full audit on 2026-12-13.
+- **Alerts (missed email):** no picks email went out on 2026-12-10. The Cloudflare Worker from v1.9.0 had never been deployed, and GitHub's backup started 15 hours late, skipped, and showed green. `email_guard.py` now fails the run when the backup is too late and that Thursday had no email, so GitHub emails you. An email sent by the backup also says so near the top, because that means the Worker didn't run.
+- **On-time draw update:** the Worker now starts `powerball-update.yml` too, at Thursday 19:07 UTC. GitHub's schedule (15 hours late on 4 and 11 December) stays as the backup and retry.
+- **Alerts (failed deploy):** new `scripts/check_live.py` ends the draw update by checking that the live site shows the newest draw. Cloudflare Pages doesn't report failed deploys.
+- The draw update no longer commits a new sitemap date and scoreboard timestamp in weeks with no new draw.
+- **Fix (dashboard):** "Hottest Main Ball" showed the lowest-numbered ball in the top ten (3, drawn 96 times) instead of the most-drawn one (9, drawn 105 times).
+- **Fix (statistics):** the fairness test didn't allow for 7 different balls being drawn at once, so its p-value was too high (0.955 instead of 0.837). The conclusion is the same: the draws look fair. The picks are unaffected.
+- **Corrected claims:** avoiding popular numbers is worth under 1% per win, not 10–30%. The ~40% weekly chance of any prize comes from the 18 different Powerballs, not the main-ball coverage.
+- **Analytics:** the security policy now allows Cloudflare Web Analytics, which it had been blocking, so visits are counted. Dropped the obsolete `interest-cohort` header.
+- **Accessibility:** scoreboard weeks open from the keyboard, tabs follow the standard pattern (arrow keys, announced state), charts have text equivalents, the History dropdown is labelled, faint text is readable, links in text are underlined, and the page has one `<h1>`.
+- **Loading:** panels keep their space while data loads, so the page no longer jumps (layout shift on mobile 0.27 → 0). If the charts or data can't load, the page says so plainly.
+- Unknown addresses now return a real 404 page instead of the homepage.
 
 ### v1.9.2
 - Site footer links to the maker's personal site, [dmytrobondarenko.dev](https://dmytrobondarenko.dev/).
@@ -401,7 +419,7 @@ Additional hardening:
 - Headers: `web/_headers` — added short-cache + SWR rule for `/scoreboard.json` matching the existing pattern for data/picks JSON
 
 ### v1.5.23 — 2026-04-17
-- Statistical: add split-pot avoidance prior to EWMA scoring. Multiplicatively down-weights numbers 1–31 (dates) by 0.90 and "lucky" 7/11 by 0.85. Does not change win probability — Powerball is random — but raises expected payout ~10–30% per win by reducing pot-split dilution. 13 and 32–35 unchanged (underpicked in practice). Applied in `scripts/generate_picks.py` (`compute_ewma_scores`) and `web/app.js` (`computeEwmaWeights`), so both the Thursday email and the "Hot Numbers" / "Balanced Draw" picker strategies inherit the bias. "Cold" and "True Random" strategies unaffected. Dashboard hot-ball display uses raw counts and remains an honest record of observed history.
+- Statistical: add split-pot avoidance prior to EWMA scoring. Multiplicatively down-weights numbers 1–31 (dates) by 0.90 and "lucky" 7/11 by 0.85. Does not change win probability — Powerball is random — but raises expected payout ~10–30% per win by reducing pot-split dilution *(corrected in v1.10.0: the real effect is under 1%)*. 13 and 32–35 unchanged (underpicked in practice). Applied in `scripts/generate_picks.py` (`compute_ewma_scores`) and `web/app.js` (`computeEwmaWeights`), so both the Thursday email and the "Hot Numbers" / "Balanced Draw" picker strategies inherit the bias. "Cold" and "True Random" strategies unaffected. Dashboard hot-ball display uses raw counts and remains an honest record of observed history.
 
 ### v1.5.22 — 2026-04-17
 - Performance: add explicit `Cache-Control` rules in `_headers` (short + SWR for JSON data, long for static assets) — fewer revalidation round-trips

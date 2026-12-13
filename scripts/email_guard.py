@@ -25,6 +25,11 @@ Rules, checked in order:
                  the workflow only commits that entry after Brevo accepted the
                  email, so its presence is proof of delivery.
 
+A skipped run is normally green. The exception (v1.10.0): when GitHub's own
+schedule starts too late to send AND that Thursday has no picks email at all,
+the script exits 1, so the run goes red and GitHub emails you. On 2026-12-10
+exactly that happened, the run showed green, and nobody noticed.
+
 Usage (in the workflow):
     python scripts/email_guard.py              # reads GITHUB_EVENT_NAME, FORCE
 Usage (locally, to see what it would decide):
@@ -33,14 +38,13 @@ Usage (locally, to see what it would decide):
 
 Writes `send=true|false` to $GITHUB_OUTPUT and the reason to
 $GITHUB_STEP_SUMMARY when those are set (they are inside GitHub Actions).
-Always exits 0: standing down is a normal outcome, not a failure.
 """
 
 import argparse
 import json
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -49,13 +53,20 @@ SYDNEY = ZoneInfo("Australia/Sydney")
 THURSDAY = 3  # datetime.weekday(): Monday=0 … Thursday=3 … Sunday=6
 
 
-def sent_today(history, today_utc):
-    """The newest entry that proves today's email already went out, or None."""
+def sent_on(history, day_utc):
+    """The newest entry that proves an email went out on that UTC date, or None."""
     for entry in reversed(history):
         if (entry.get("source") == "cron"
-                and (entry.get("generated_at") or "")[:10] == today_utc.isoformat()):
+                and (entry.get("generated_at") or "")[:10] == day_utc.isoformat()):
             return entry
     return None
+
+
+def missed_thursday(history, now_utc):
+    """The latest Thursday (UTC date) if no picks email went out on it, else None."""
+    today = now_utc.date()
+    thursday = today - timedelta(days=(today.weekday() - THURSDAY) % 7)
+    return None if sent_on(history, thursday) else thursday
 
 
 def decide(history, now_utc, force=False):
@@ -73,7 +84,7 @@ def decide(history, now_utc, force=False):
             f"manually with 'force' ticked."
         )
 
-    earlier = sent_today(history, now_utc.date())
+    earlier = sent_on(history, now_utc.date())
     if earlier:
         return False, (
             f"Not sending: today's picks were already emailed "
@@ -110,18 +121,34 @@ def main(argv=None, now=None):
     args = parser.parse_args(argv)
 
     now = now or datetime.now(timezone.utc)
-    send, reason = decide(load_history(), now, force=args.force)
+    history = load_history()
+    send, reason = decide(history, now, force=args.force)
+
+    # Only GitHub's own schedule counts as "too late". A run started by hand on
+    # another day (a test) skips quietly, as before.
+    missed = None
+    if not send and args.event == "schedule":
+        missed = missed_thursday(history, now)
+    if missed:
+        reason = (f"MISSED: no picks email went out for Thursday {missed}. The Cloudflare "
+                  f"Worker didn't start a run, and GitHub's backup only started now, too late "
+                  f"to send. Check the Worker and its GitHub token (cron-worker/README.md). "
+                  f"{reason}")
 
     print("=== Email guard ===")
     print(f"  Started by : {args.event}")
     print(f"  Now        : {now:%Y-%m-%d %H:%M} UTC / "
           f"{now.astimezone(SYDNEY):%Y-%m-%d %H:%M %Z} Sydney")
-    print(f"  Decision   : {'SEND' if send else 'SKIP'}")
+    decision = "SEND" if send else "MISSED" if missed else "SKIP"
+    print(f"  Decision   : {decision}")
     print(f"  Why        : {reason}")
 
     write_github_file("GITHUB_OUTPUT", f"send={'true' if send else 'false'}\n")
     write_github_file("GITHUB_STEP_SUMMARY",
-                      f"### Email guard: {'sending' if send else 'skipped'}\n\n{reason}\n")
+                      f"### Email guard: {decision}\n\n{reason}\n")
+    if missed:
+        print(f"::error title=Picks email missed::{reason}")
+        return 1
     return 0
 
 

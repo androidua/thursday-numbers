@@ -1,12 +1,20 @@
 name: Powerball Auto-Update
 
+# Two things start this workflow after each Thursday draw (v1.10.0):
+#
+#   1. The Cloudflare Worker in cron-worker/, on time, at Thursday 19:07 UTC
+#      (Friday 5:07am AEST / 6:07am AEDT).
+#   2. The `schedule:` below. GitHub runs it late (about 15 hours late on
+#      2026-12-04 and 2026-12-11), so it works as a backup and a free retry: if
+#      the first run found no results, this one tries again.
+#
+# Running twice is harmless. The second run finds nothing new and commits nothing.
+
 on:
   schedule:
-    # Friday at 4am AEST (UTC+10) = Thursday 18:00 UTC
-    # Runs after Thursday evening Australian Powerball draws are published.
-    # Note: during AEDT (daylight saving, Oct–Apr) this fires at 5am AEDT instead.
+    # Thursday 18:00 UTC = Friday 4am AEST / 5am AEDT, after the draw is published.
     - cron: '0 18 * * 4'
-  workflow_dispatch:   # Allow manual trigger from the GitHub Actions UI
+  workflow_dispatch:   # Started by the Cloudflare Worker, or by hand from the Actions tab
 
 concurrency:
   group: powerball-pipeline
@@ -23,6 +31,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
+        with:
+          ref: main   # The newest main, even if this run waited behind another one
 
       - name: Set up Python 3.11
         uses: actions/setup-python@v6
@@ -47,6 +57,10 @@ jobs:
       - name: Update sitemap lastmod
         run: |
           set -euo pipefail
+          if git diff --quiet -- web/data/powerball_draws.json; then
+            echo "No new draws: leaving the sitemap date alone."
+            exit 0
+          fi
           python -c "
           import re, datetime
           today = datetime.date.today().isoformat()
@@ -77,5 +91,10 @@ jobs:
         run: |
           set -euo pipefail
           python scripts/check_data.py --strict
-      # Deployment is handled automatically by Cloudflare Pages,
-      # which watches the main branch and deploys on every push.
+
+      # Cloudflare Pages watches the main branch and deploys on every push, but
+      # doesn't tell anyone when a deploy fails. So check the result.
+      - name: Verify the live site has the newest draw
+        run: |
+          set -euo pipefail
+          python scripts/check_live.py

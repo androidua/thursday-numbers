@@ -29,6 +29,11 @@ let pbFreq   = {};
 let hotMain  = [];   // sorted list of top-10 most frequent
 let coldMain = [];   // sorted list of bottom-10 least frequent
 let hotPb    = [];   // top-5
+// The single most-drawn ball of each kind. Kept separately because hotMain and
+// hotPb are sorted by ball number for display, so their first entry is the
+// lowest-numbered hot ball, not the hottest (the dashboard got this wrong until v1.10.0).
+let hottestMain = null;
+let hottestPb   = null;
 
 let recencyWeightsArr   = []; // [{ball, w}] — EWMA-weighted main ball probabilities
 let pbRecencyWeightsArr = []; // [{ball, w}] — EWMA-weighted PB probabilities
@@ -48,8 +53,8 @@ const tabsRendered = new Set(["dashboard"]);  // tracks which tabs have been ren
 
 // Split-pot avoidance prior (v1.5.23). Multiplicative penalties applied to
 // EWMA scores before normalization, biasing the picker away from numbers
-// humans overpick (dates 1–31, "lucky" 7/11). Doesn't change win probability
-// but raises expected payout per win by reducing pot-split dilution.
+// humans overpick (dates 1–31, "lucky" 7/11). Doesn't change win probability;
+// it slightly lowers the chance of sharing a prize (worth under 1% per win).
 // 13 left at 1.00 (underpicked — unlucky superstition); 32–35 at 1.00 too.
 const POPULARITY_PENALTY_MAIN = {};
 for (let b = 1; b <= 31; b++) POPULARITY_PENALTY_MAIN[b] = 0.90;
@@ -121,15 +126,35 @@ async function loadVersion() {
 }
 
 // ─── Tab navigation ─────────────────────────────────────────────────────────
+// Follows the standard ARIA tabs pattern: Tab reaches the selected tab, the
+// arrow keys (and Home/End) move between tabs.
 function setupTabs() {
-  document.querySelectorAll(".tab-btn").forEach(btn => {
-    btn.addEventListener("click", () => {
-      document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
-      document.querySelectorAll(".tab-content").forEach(s => s.classList.remove("active"));
-      btn.classList.add("active");
-      const tab = btn.dataset.tab;
-      document.getElementById("tab-" + tab).classList.add("active");
-      if (dataLoaded) maybeRenderTab(tab);
+  const tabs = [...document.querySelectorAll(".tab-btn")];
+
+  function select(btn) {
+    for (const b of tabs) {
+      const on = b === btn;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-selected", String(on));
+      b.tabIndex = on ? 0 : -1;
+      document.getElementById("tab-" + b.dataset.tab).classList.toggle("active", on);
+    }
+    if (dataLoaded) maybeRenderTab(btn.dataset.tab);
+  }
+
+  tabs.forEach((btn, i) => {
+    btn.addEventListener("click", () => select(btn));
+    btn.addEventListener("keydown", (ev) => {
+      const target = {
+        ArrowRight: tabs[(i + 1) % tabs.length],
+        ArrowLeft:  tabs[(i - 1 + tabs.length) % tabs.length],
+        Home:       tabs[0],
+        End:        tabs[tabs.length - 1],
+      }[ev.key];
+      if (!target) return;
+      ev.preventDefault();
+      target.focus();
+      select(target);
     });
   });
 }
@@ -155,7 +180,10 @@ async function loadData() {
       throw new Error("Draw data format is invalid");
     }
   } catch (e) {
-    showError(`Could not load draw data: ${e.message}. If developing locally, serve the web/ folder over HTTP (e.g. python3 -m http.server) — fetch() cannot read local files.`);
+    // Developers: fetch() can't read local files, so serve web/ over HTTP
+    // (python3 -m http.server) rather than opening index.html directly.
+    console.error("[thursday-numbers] could not load draw data:", e);
+    showError("The draw data didn't load. Check your connection, then refresh the page.");
     return;
   }
   hideLoading();
@@ -194,15 +222,16 @@ function computeFrequencies() {
     .map(([k, v]) => ({ ball: +k, count: v }))
     .sort((a, b) => b.count - a.count);
 
+  hottestMain = mainSorted[0].ball;
   hotMain  = mainSorted.slice(0, 10).map(x => x.ball).sort((a, b) => a - b);
   coldMain = mainSorted.slice(-10).map(x => x.ball).sort((a, b) => a - b);
 
-  hotPb = Object.entries(pbFreq)
+  const pbSorted = Object.entries(pbFreq)
     .map(([k, v]) => ({ ball: +k, count: v }))
-    .sort((a, b) => b.count - a.count)
-    .slice(0, 5)
-    .map(x => x.ball)
-    .sort((a, b) => a - b);
+    .sort((a, b) => b.count - a.count);
+
+  hottestPb = pbSorted[0].ball;
+  hotPb = pbSorted.slice(0, 5).map(x => x.ball).sort((a, b) => a - b);
 
   coldPb = Object.entries(pbFreq)
     .map(([k, v]) => ({ ball: +k, count: v }))
@@ -280,12 +309,17 @@ function computeAdaptiveBounds() {
 // deviates from the expected uniform distribution.
 //
 // H₀: each ball has probability 7/35 = 0.2 of appearing in any draw.
-// χ² = Σ (Observed − Expected)² / Expected  with df = 34.
+// χ² = Σ (Observed − Expected)² / Expected × 34/28,  with df = 34.
 // Critical value at p=0.05, df=34: 48.6.
 //
-// With ~415 draws, the observed χ² is typically ~22 — well below the critical
-// value.  This means the "hot/cold" labels are entertainment-only; no ball is
-// statistically distinguishable from a fair draw.
+// Why 34/28? The 7 balls in a draw are always different, which makes the counts
+// more even than 7 separate draws would: without the correction the statistic
+// averages 35 − 7 = 28 for a fair draw, not 34, and the test would hardly ever
+// flag an unfair one. Mirrors chi_squared_test() in scripts/generate_picks.py.
+//
+// For a fair draw the statistic averages 34. Ours has always been well below the
+// critical value, which means the "hot/cold" labels are entertainment-only; no
+// ball is statistically distinguishable from a fair draw.
 function computeChiSquared() {
   const n = currentDraws.length;
   if (n === 0) { chiSquaredMainP = null; chiSquaredMainStat = null; return; }
@@ -296,6 +330,7 @@ function computeChiSquared() {
     const diff = (mainFreq[b] || 0) - expected;
     stat += (diff * diff) / expected;
   }
+  stat *= (35 - 1) / (35 - 7);
   chiSquaredMainStat = stat;
 
   // Approximate p-value using the regularised incomplete gamma function.
@@ -325,11 +360,10 @@ function renderDashboard() {
     first.date.slice(0, 4) + "–" + latest.date.slice(0, 4);
 
   // Hottest ball stats are based on current-format draws only
-  const hottestBall = hotMain[0];
   document.getElementById("stat-hottest").textContent =
-    `${hottestBall} (${mainFreq[hottestBall]}x)`;
+    `${hottestMain} (${mainFreq[hottestMain]}x)`;
   document.getElementById("stat-hot-pb").textContent =
-    `${hotPb[0]} (${pbFreq[hotPb[0]]}x)`;
+    `${hottestPb} (${pbFreq[hottestPb]}x)`;
 
   // Panel sub-heading: clarify that frequency counts use current-format draws only
   document.getElementById("dash-draws").textContent = currentDraws.length;
@@ -424,6 +458,7 @@ function renderFrequency() {
     },
     options: chartOptions("Main ball frequency (1–35)", "Ball number", "Times drawn"),
   });
+  describeChart("chart-main-freq", "times each main ball has been drawn", mainLabels, mainData);
 
   // Powerball frequency
   const pbLabels = Array.from({ length: 20 }, (_, i) => i + 1);
@@ -446,6 +481,7 @@ function renderFrequency() {
     },
     options: chartOptions("Powerball frequency (1–20)", "Powerball number", "Times drawn"),
   });
+  describeChart("chart-pb-freq", "times each Powerball has been drawn", pbLabels, pbData);
 }
 
 // ─── Trends tab ──────────────────────────────────────────────────────────────
@@ -480,6 +516,8 @@ function renderTrends() {
     },
     options: chartOptions("Appearances in last 20 draws", "Ball", "Count"),
   });
+  describeChart("chart-recent-main", "appearances of each main ball in the last 20 draws",
+                rc.map(([k]) => k), rc.map(([, v]) => v));
 
   // Draws since last appearance (within current-format draws only)
   const sinceMap = {};
@@ -511,6 +549,8 @@ function renderTrends() {
     },
     options: chartOptions("Draws since last appearance", "Ball", "Draws"),
   });
+  describeChart("chart-since-last", "draws since each main ball last appeared",
+                sl.map(([k]) => k), sl.map(([, v]) => v));
 }
 
 // ─── Picker tab ──────────────────────────────────────────────────────────────
@@ -522,8 +562,10 @@ function setupPicker() {
   // Strategy card selection
   document.querySelectorAll(".strategy-card").forEach(card => {
     card.addEventListener("click", () => {
-      document.querySelectorAll(".strategy-card").forEach(c => c.classList.remove("active"));
-      card.classList.add("active");
+      document.querySelectorAll(".strategy-card").forEach(c => {
+        c.classList.toggle("active", c === card);
+        c.setAttribute("aria-pressed", String(c === card));
+      });
       pickerMode = card.dataset.mode;
     });
   });
@@ -534,6 +576,7 @@ function setupPicker() {
       document.querySelectorAll(".count-btn").forEach(b => {
         b.classList.remove("active");
         b.classList.remove("active-ph");
+        b.setAttribute("aria-pressed", String(b === btn));
       });
       if (btn.dataset.count === "powerhit") {
         btn.classList.add("active-ph");
@@ -583,7 +626,7 @@ function generateGameWithStrategy(mode, powerHit = false) {
 
 // Rejection sampling for a statistically balanced main-ball pick.
 // Draws from a split-pot-weighted pool (SPLIT_POT_WEIGHTS_MAIN) so the pick also
-// avoids the numbers humans overpick — the same payout-maximizing prior the hot
+// avoids the numbers humans overpick — the same split-pot prior the hot
 // strategy uses — while the rejection constraints below keep the pick's shape
 // typical. EWMA recency is intentionally NOT used here: balanced ≠ hot.
 // Constraints and their statistical basis (all derived from draw history):
@@ -594,7 +637,7 @@ function generateGameWithStrategy(mode, powerHit = false) {
 //                              E[sum] = 126.0, SD ≈ 24.3 (hypergeometric).
 //
 //   Odds in [2, 5]           — covers 92.8% of historical draws.
-//                              17 odd numbers in 1–35; hypergeometric distribution.
+//                              18 odd numbers in 1–35; hypergeometric distribution.
 //
 //   Lows in [2, 5]           — covers 93.3% of historical draws.
 //                              17 "low" balls = 1–17, 18 "high" = 18–35.
@@ -818,7 +861,7 @@ async function loadScoreboard() {
       const td = document.createElement("td");
       td.colSpan = 6;
       td.className = "scoreboard-empty";
-      td.textContent = "Scoreboard data not yet available. It updates every Thursday evening AEST after each draw.";
+      td.textContent = "Scoreboard data not yet available. It updates every Friday morning after each draw.";
       tr.appendChild(td);
       tbody.appendChild(tr);
     }
@@ -900,6 +943,7 @@ function renderDivisionChart(divisionHits) {
     },
     options: chartOptions("Division hits", "Division", "Games"),
   });
+  describeChart("chart-divisions", "prize wins by division", labels.map(d => `Division ${d}`), data);
 }
 
 function renderScoreboardTable(weeks) {
@@ -929,22 +973,28 @@ function renderScoreboardTable(weeks) {
     summaryRow.addEventListener("click", () => {
       const expanded = detailRow.classList.toggle("expanded");
       summaryRow.classList.toggle("expanded", expanded);
+      summaryRow.querySelector(".scoreboard-chevron").setAttribute("aria-expanded", String(expanded));
     });
     tbody.appendChild(summaryRow);
     tbody.appendChild(detailRow);
   }
 }
 
-// One scannable row per week — the chevron column is a visual affordance for
-// "click to see the emailed picks". The click handler is on the whole row,
-// not just the chevron, so anywhere on the row works.
+// One scannable row per week. The chevron is a real button, so the keyboard and
+// screen readers can open a week too. The click handler is on the whole row (the
+// button's click bubbles up to it), so clicking anywhere on the row works.
 function buildScoreboardSummaryRow(w) {
   const tr = document.createElement("tr");
   tr.className = "scoreboard-row";
 
   const tdChevron = document.createElement("td");
-  tdChevron.className = "scoreboard-chevron";
-  tdChevron.textContent = "▸";
+  const chevron = document.createElement("button");
+  chevron.type = "button";
+  chevron.className = "scoreboard-chevron";
+  chevron.textContent = "▸";
+  chevron.setAttribute("aria-expanded", "false");
+  chevron.setAttribute("aria-label", `Picks emailed for the ${formatDate(w.matched_draw.date)} draw`);
+  tdChevron.appendChild(chevron);
 
   const tdDate = document.createElement("td");
   tdDate.textContent = formatDate(w.matched_draw.date);
@@ -1156,17 +1206,19 @@ function renderPagination() {
   if (total <= 1) return;
 
   const pages = [];
-  if (histPage > 1) pages.push({ label: "←", p: histPage - 1 });
+  if (histPage > 1) pages.push({ label: "←", p: histPage - 1, name: "Previous page" });
   for (let p = Math.max(1, histPage - 2); p <= Math.min(total, histPage + 2); p++) {
     pages.push({ label: String(p), p, active: p === histPage });
   }
-  if (histPage < total) pages.push({ label: "→", p: histPage + 1 });
+  if (histPage < total) pages.push({ label: "→", p: histPage + 1, name: "Next page" });
 
-  for (const { label, p, active } of pages) {
+  for (const { label, p, active, name } of pages) {
     const btn = document.createElement("button");
     btn.className = `page-btn${active ? " active" : ""}`;
     btn.dataset.p = p;
     btn.textContent = label;
+    btn.setAttribute("aria-label", name || `Page ${label}`);
+    if (active) btn.setAttribute("aria-current", "page");
     btn.addEventListener("click", () => {
       histPage = +btn.dataset.p;
       renderHistoryTable();
@@ -1271,14 +1323,33 @@ function chartOptions(title, xLabel, yLabel) {
 // Chart.js loads async; defer chart rendering until it's available so a fast
 // tab-click on a slow connection can't throw + leave a permanently blank chart.
 // When Chart.js is already loaded (the normal case), cb runs immediately — no
-// behaviour change. Otherwise poll briefly and render as soon as it arrives.
+// behaviour change. Otherwise poll and render as soon as it arrives. After 10s,
+// say so on the page, but keep checking in case it's only a slow connection.
 function ensureChart(cb) {
   if (window.Chart) { cb(); return; }
   let waited = 0;
   const iv = setInterval(() => {
-    if (window.Chart) { clearInterval(iv); cb(); }
-    else if ((waited += 100) >= 10000) { clearInterval(iv); }  // give up after 10s
+    if (window.Chart) { clearInterval(iv); showChartsMissing(false); cb(); }
+    else if ((waited += 100) === 10000) showChartsMissing(true);
+    else if (waited >= 60000) clearInterval(iv);  // give up after a minute
   }, 100);
+}
+
+function showChartsMissing(missing) {
+  document.querySelectorAll(".chart-missing").forEach(el => el.remove());
+  if (!missing) return;
+  document.querySelectorAll(".chart-wrap").forEach(wrap => {
+    const p = document.createElement("p");
+    p.className = "chart-missing";
+    p.textContent = "This chart couldn't load. Try refreshing the page.";
+    wrap.appendChild(p);
+  });
+}
+
+// Screen readers can't see a canvas, so give it the same values as text.
+function describeChart(canvasId, what, labels, values) {
+  document.getElementById(canvasId).setAttribute("aria-label",
+    `Bar chart: ${what}. ` + labels.map((label, i) => `${label}: ${values[i]}`).join(", "));
 }
 
 function destroyChart(key) {
@@ -1308,8 +1379,9 @@ function showLoading() {
   const el = document.createElement("div");
   el.id = "loading-indicator";
   el.className = "loading-indicator";
+  el.setAttribute("role", "status");
   el.textContent = "Loading draw data…";
-  document.getElementById("tab-dashboard").prepend(el);
+  document.body.appendChild(el);  // floats over the page (see style.css), so nothing moves
 }
 
 function hideLoading() {
@@ -1323,6 +1395,7 @@ function showError(msg) {
   main.innerHTML = "";
   const div = document.createElement("div");
   div.className = "error-msg";
+  div.setAttribute("role", "alert");
   div.textContent = `⚠️ ${msg}`;
   main.appendChild(div);
 }

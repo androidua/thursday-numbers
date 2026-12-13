@@ -117,7 +117,7 @@
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
   <link rel="dns-prefetch" href="https://cdn.jsdelivr.net" />
   <link rel="preload" href="data/powerball_draws.json" as="fetch" crossorigin="anonymous" />
-  <link rel="stylesheet" href="style.css?v=1.9.2" />
+  <link rel="stylesheet" href="style.css?v=1.10.0" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"
           integrity="sha384-e6nUZLBkQ86NJ6TVVKAeSaK8jWa3NhkYWZFomE39AvDbQWeie9PlQqM3pmYW5d1g"
           crossorigin="anonymous" async></script>
@@ -133,13 +133,13 @@
 
   <nav>
     <div class="nav-inner">
-      <div class="nav-tabs">
-        <button class="tab-btn active" data-tab="dashboard">📊 Dashboard</button>
-        <button class="tab-btn" data-tab="frequency">📈 Frequency</button>
-        <button class="tab-btn" data-tab="trends">🔥 Recent Trends</button>
-        <button class="tab-btn" data-tab="picker">🎯 Number Picker</button>
-        <button class="tab-btn" data-tab="scoreboard">🏆 Scoreboard</button>
-        <button class="tab-btn" data-tab="history">📋 History</button>
+      <div class="nav-tabs" role="tablist" aria-label="Sections">
+        <button class="tab-btn active" data-tab="dashboard" id="tabbtn-dashboard" role="tab" aria-controls="tab-dashboard" aria-selected="true">📊 Dashboard</button>
+        <button class="tab-btn" data-tab="frequency" id="tabbtn-frequency" role="tab" aria-controls="tab-frequency" aria-selected="false" tabindex="-1">📈 Frequency</button>
+        <button class="tab-btn" data-tab="trends" id="tabbtn-trends" role="tab" aria-controls="tab-trends" aria-selected="false" tabindex="-1">🔥 Recent Trends</button>
+        <button class="tab-btn" data-tab="picker" id="tabbtn-picker" role="tab" aria-controls="tab-picker" aria-selected="false" tabindex="-1">🎯 Number Picker</button>
+        <button class="tab-btn" data-tab="scoreboard" id="tabbtn-scoreboard" role="tab" aria-controls="tab-scoreboard" aria-selected="false" tabindex="-1">🏆 Scoreboard</button>
+        <button class="tab-btn" data-tab="history" id="tabbtn-history" role="tab" aria-controls="tab-history" aria-selected="false" tabindex="-1">📋 History</button>
       </div>
       <a class="donate-btn" href="https://ko-fi.com/thursdaynumbers" target="_blank" rel="noopener noreferrer">☕ Support</a>
     </div>
@@ -147,7 +147,7 @@
 
   <main>
     <!-- DASHBOARD -->
-    <section id="tab-dashboard" class="tab-content active">
+    <section id="tab-dashboard" class="tab-content active" role="tabpanel" aria-labelledby="tabbtn-dashboard">
       <div class="stats-grid">
         <div class="stat-card">
           <div class="stat-value" id="stat-draws">—</div>
@@ -170,21 +170,23 @@
       <div class="panel">
         <h2>🔥 Hot Numbers</h2>
         <p class="panel-sub">Top 10 most frequently drawn main balls across <span id="dash-draws">—</span> current-format draws (2018–present)</p>
-        <div class="ball-row" id="hot-main-balls"></div>
+        <!-- Invisible stand-ins hold the space until app.js draws the real balls, so
+             nothing below jumps when the data arrives. -->
+        <div class="ball-row" id="hot-main-balls"><span class="ball-pair ball-standin"><span class="ball"></span><span class="ball ball-freq">99x</span></span><span class="ball-pair ball-standin"><span class="ball"></span><span class="ball ball-freq">99x</span></span><span class="ball-pair ball-standin"><span class="ball"></span><span class="ball ball-freq">99x</span></span><span class="ball-pair ball-standin"><span class="ball"></span><span class="ball ball-freq">99x</span></span><span class="ball-pair ball-standin"><span class="ball"></span><span class="ball ball-freq">99x</span></span><span class="ball-pair ball-standin"><span class="ball"></span><span class="ball ball-freq">99x</span></span><span class="ball-pair ball-standin"><span class="ball"></span><span class="ball ball-freq">99x</span></span><span class="ball-pair ball-standin"><span class="ball"></span><span class="ball ball-freq">99x</span></span><span class="ball-pair ball-standin"><span class="ball"></span><span class="ball ball-freq">99x</span></span><span class="ball-pair ball-standin"><span class="ball"></span><span class="ball ball-freq">99x</span></span></div>
         <p class="chi-note" id="chi-squared-note"></p>
       </div>
 
       <div class="panel">
         <h2>❄️ Cold Numbers</h2>
         <p class="panel-sub">Bottom 10 least frequently drawn main balls (current format, 2018–present)</p>
-        <div class="ball-row" id="cold-main-balls"></div>
+        <div class="ball-row" id="cold-main-balls"><span class="ball-pair ball-standin"><span class="ball"></span><span class="ball ball-freq">99x</span></span><span class="ball-pair ball-standin"><span class="ball"></span><span class="ball ball-freq">99x</span></span><span class="ball-pair ball-standin"><span class="ball"></span><span class="ball ball-freq">99x</span></span><span class="ball-pair ball-standin"><span class="ball"></span><span class="ball ball-freq">99x</span></span><span class="ball-pair ball-standin"><span class="ball"></span><span class="ball ball-freq">99x</span></span><span class="ball-pair ball-standin"><span class="ball"></span><span class="ball ball-freq">99x</span></span><span class="ball-pair ball-standin"><span class="ball"></span><span class="ball ball-freq">99x</span></span><span class="ball-pair ball-standin"><span class="ball"></span><span class="ball ball-freq">99x</span></span><span class="ball-pair ball-standin"><span class="ball"></span><span class="ball ball-freq">99x</span></span><span class="ball-pair ball-standin"><span class="ball"></span><span class="ball ball-freq">99x</span></span></div>
       </div>
 
       <div class="panels-row">
         <div class="panel">
           <h2>🔮 Hot Powerballs</h2>
           <p class="panel-sub">Top 5 most frequent Powerballs (current format, 2018–present)</p>
-          <div class="ball-row" id="hot-pb-balls"></div>
+          <div class="ball-row" id="hot-pb-balls"><span class="ball-pair ball-standin"><span class="ball"></span><span class="ball ball-freq">99x</span></span><span class="ball-pair ball-standin"><span class="ball"></span><span class="ball ball-freq">99x</span></span><span class="ball-pair ball-standin"><span class="ball"></span><span class="ball ball-freq">99x</span></span><span class="ball-pair ball-standin"><span class="ball"></span><span class="ball ball-freq">99x</span></span><span class="ball-pair ball-standin"><span class="ball"></span><span class="ball ball-freq">99x</span></span></div>
         </div>
         <div class="panel">
           <h2>📅 Latest Draw</h2>
@@ -199,19 +201,19 @@
     </section>
 
     <!-- FREQUENCY -->
-    <section id="tab-frequency" class="tab-content">
+    <section id="tab-frequency" class="tab-content" role="tabpanel" aria-labelledby="tabbtn-frequency">
       <div class="panel">
         <h2>Main Ball Frequency</h2>
         <p class="panel-sub">How many times each number (1–35) has been drawn — current format only (Apr 2018–present)</p>
         <div class="chart-wrap">
-          <canvas id="chart-main-freq"></canvas>
+          <canvas id="chart-main-freq" role="img" aria-label="Bar chart: how many times each main ball, 1 to 35, has been drawn"></canvas>
         </div>
       </div>
       <div class="panel">
         <h2>Powerball Frequency</h2>
         <p class="panel-sub">How many times each Powerball number (1–20) has been drawn — current format only (Apr 2018–present)</p>
         <div class="chart-wrap chart-wrap-sm">
-          <canvas id="chart-pb-freq"></canvas>
+          <canvas id="chart-pb-freq" role="img" aria-label="Bar chart: how many times each Powerball, 1 to 20, has been drawn"></canvas>
         </div>
       </div>
 
@@ -222,19 +224,19 @@
     </section>
 
     <!-- TRENDS -->
-    <section id="tab-trends" class="tab-content">
+    <section id="tab-trends" class="tab-content" role="tabpanel" aria-labelledby="tabbtn-trends">
       <div class="panel">
         <h2>Recent 20 Draws — Main Ball Appearances</h2>
         <p class="panel-sub">How often each number appeared in the last 20 current-format draws</p>
         <div class="chart-wrap">
-          <canvas id="chart-recent-main"></canvas>
+          <canvas id="chart-recent-main" role="img" aria-label="Bar chart: how often each main ball appeared in the last 20 draws"></canvas>
         </div>
       </div>
       <div class="panel">
         <h2>Draws Since Last Appearance</h2>
         <p class="panel-sub">How many current-format draws have passed since each number was last seen (lower = more recent)</p>
         <div class="chart-wrap">
-          <canvas id="chart-since-last"></canvas>
+          <canvas id="chart-since-last" role="img" aria-label="Bar chart: how many draws since each main ball last appeared"></canvas>
         </div>
       </div>
 
@@ -245,7 +247,7 @@
     </section>
 
     <!-- PICKER -->
-    <section id="tab-picker" class="tab-content">
+    <section id="tab-picker" class="tab-content" role="tabpanel" aria-labelledby="tabbtn-picker">
 
       <!-- Strategy selector + Generate (single panel, like JSX) -->
       <div class="panel">
@@ -253,28 +255,28 @@
         <p class="panel-sub" id="picker-sub">Generates numbers based on statistical patterns from historical draws. Remember — this is just for fun!</p>
 
         <div class="strategy-grid" id="strategy-grid">
-          <button class="strategy-card active" data-mode="hot">
+          <button class="strategy-card active" data-mode="hot" aria-pressed="true">
             <div class="strategy-name">🔥 Hot Numbers</div>
             <div class="strategy-desc">Recency-weighted frequency</div>
           </button>
-          <button class="strategy-card" data-mode="cold">
+          <button class="strategy-card" data-mode="cold" aria-pressed="false">
             <div class="strategy-name">❄️ Cold Numbers</div>
             <div class="strategy-desc">Least drawn — overdue?</div>
           </button>
-          <button class="strategy-card" data-mode="mixed">
+          <button class="strategy-card" data-mode="mixed" aria-pressed="false">
             <div class="strategy-name">⚖️ Balanced Draw</div>
             <div class="strategy-desc">Statistically typical picks</div>
           </button>
-          <button class="strategy-card" data-mode="random">
+          <button class="strategy-card" data-mode="random" aria-pressed="false">
             <div class="strategy-name">🎲 True Random</div>
             <div class="strategy-desc">Equal chance, like the draw</div>
           </button>
         </div>
 
         <div class="count-toggle" id="count-toggle">
-          <button class="count-btn" data-count="1">1 game</button>
-          <button class="count-btn" data-count="powerhit">PowerHit<span class="count-btn-sub">main only</span></button>
-          <button class="count-btn active" data-count="18">18 games</button>
+          <button class="count-btn" data-count="1" aria-pressed="false">1 game</button>
+          <button class="count-btn" data-count="powerhit" aria-pressed="false">PowerHit<span class="count-btn-sub">main only</span></button>
+          <button class="count-btn active" data-count="18" aria-pressed="true">18 games</button>
         </div>
 
         <button class="btn-generate-big" id="btn-generate">✨ GENERATE MY NUMBERS</button>
@@ -302,7 +304,7 @@
     </section>
 
     <!-- SCOREBOARD -->
-    <section id="tab-scoreboard" class="tab-content">
+    <section id="tab-scoreboard" class="tab-content" role="tabpanel" aria-labelledby="tabbtn-scoreboard">
       <div class="panel">
         <h2>🏆 Public Performance Scoreboard</h2>
         <p class="panel-sub">An automated record of how this site's weekly picks have performed in real Powerball draws. Every Thursday at 2pm Sydney time, the site's workflow emails 18 statistically-generated picks to its creator; every Friday morning, this page updates with how those picks scored. Nothing personal here — just the system's public track record, refreshed automatically after each draw.</p>
@@ -334,7 +336,7 @@
         <h2>Division Hits</h2>
         <p class="panel-sub">Cumulative prize wins across every Thursday email, grouped by Australian Powerball division</p>
         <div class="chart-wrap">
-          <canvas id="chart-divisions"></canvas>
+          <canvas id="chart-divisions" role="img" aria-label="Bar chart: prize wins by division"></canvas>
         </div>
       </div>
 
@@ -345,7 +347,7 @@
           <table id="scoreboard-table">
             <thead>
               <tr>
-                <th></th>
+                <th><span class="sr-only">Show picks</span></th>
                 <th>Draw Date</th>
                 <th>Draw #</th>
                 <th>Actual Winning Numbers</th>
@@ -365,13 +367,13 @@
     </section>
 
     <!-- HISTORY -->
-    <section id="tab-history" class="tab-content">
+    <section id="tab-history" class="tab-content" role="tabpanel" aria-labelledby="tabbtn-history">
       <div class="panel">
         <h2>📋 Draw History</h2>
         <p class="panel-sub">All <span id="hist-total">—</span> recorded draws</p>
         <div class="history-controls">
           <input type="search" id="hist-search" placeholder="Search draw number or date..." aria-label="Search draw history by draw number or date" />
-          <select id="hist-per-page">
+          <select id="hist-per-page" aria-label="Draws per page">
             <option value="20">20 per page</option>
             <option value="50">50 per page</option>
             <option value="100">100 per page</option>
@@ -405,14 +407,14 @@
       <p>🎱 Thursday Numbers &mdash; Statistical analysis of Australian Powerball draws</p>
       <p>Data: <a href="https://www.lotterywest.wa.gov.au/games/powerball" target="_blank" rel="noopener noreferrer">Lotterywest</a> &amp; <a href="https://australia.national-lottery.com/powerball" target="_blank" rel="noopener noreferrer">australia.national-lottery.com</a> &nbsp;|&nbsp; <a href="https://github.com/androidua/thursday-numbers" target="_blank" rel="noopener noreferrer">GitHub</a> &nbsp;|&nbsp; Made by <a href="https://dmytrobondarenko.dev/" target="_blank" rel="noopener noreferrer">Dmytro Bondarenko</a></p>
       <p class="footer-disclaimer">For entertainment only. Not financial or gambling advice. Gamble responsibly.</p>
-      <p class="footer-version" id="footer-version">v1.9.2</p>
+      <p class="footer-version" id="footer-version">v1.10.0</p>
     </div>
   </footer>
 
-  <script src="app.js?v=1.9.2"></script>
+  <script src="app.js?v=1.10.0"></script>
   <div class="noscript-msg">
     <p class="noscript-emoji">🎱</p>
-    <h1 class="noscript-title">Thursday Numbers requires JavaScript</h1>
+    <p class="noscript-title">Thursday Numbers requires JavaScript</p>
     <p>Please enable JavaScript in your browser to use this tool.</p>
   </div>
 </body>

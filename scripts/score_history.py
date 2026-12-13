@@ -306,6 +306,16 @@ def print_verbose(scoreboard):
               f"#{best['game']:>2} ({best['main_matches']} main, PB {pb_str})")
 
 
+# ─── Saving ──────────────────────────────────────────────────────────────────
+
+def scores_unchanged(scoreboard, path):
+    """True if the saved file already holds these scores (ignoring generated_at)."""
+    if not path.exists():
+        return False
+    saved = load_json(path)
+    return {**saved, "generated_at": None} == {**scoreboard, "generated_at": None}
+
+
 # ─── Entry point ─────────────────────────────────────────────────────────────
 
 def main():
@@ -335,6 +345,10 @@ def main():
 
     if args.dry_run:
         print("\n  [dry-run] Skipping save.")
+    elif scores_unchanged(scoreboard, SCOREBOARD_FILE):
+        # A new timestamp alone would make the workflow commit "update draws"
+        # in weeks when no draw arrived (it did on 2026-12-04 and 2026-12-11).
+        print("  Scores unchanged: leaving the saved file as it is.")
     else:
         SCOREBOARD_FILE.parent.mkdir(parents=True, exist_ok=True)
         with open(SCOREBOARD_FILE, "w") as f:

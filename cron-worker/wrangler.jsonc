@@ -1,4 +1,5 @@
-// Cloudflare Worker that starts the Thursday picks email on time.
+// Cloudflare Worker that starts the Thursday picks email and the Friday-morning
+// draw update on time.
 // What it does and why: src/index.js. How to deploy it: README.md.
 {
   "name": "thursday-numbers-cron",
@@ -14,7 +15,8 @@
     // Cloudflare crons are always UTC. 2:07pm Sydney is 03:07 UTC during
     // daylight saving (AEDT) and 04:07 UTC outside it (AEST). The Worker wakes
     // at both and only acts on the one that is 2pm in Sydney.
-    "crons": ["7 3,4 * * THU"]
+    // The second line is the draw update: Friday 5:07am AEST / 6:07am AEDT.
+    "crons": ["7 3,4 * * THU", "7 19 * * THU"]
   },
 
   // Keep logs of each run, viewable in the Cloudflare dashboard

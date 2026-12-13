@@ -42,8 +42,10 @@ GREEDY_PHASE_GAMES = 5     # games dedicated to full-coverage greedy phase
 
 # Split-pot avoidance prior (v1.5.23). Multiplicative penalties applied to
 # EWMA scores before sampling, biasing away from numbers humans overpick.
-# Doesn't affect win probability (draws are random) but raises expected
-# payout ~10–30% per win by reducing pot-split dilution.
+# Doesn't affect win probability (draws are random). It slightly lowers the
+# chance of sharing a prize. The effect is small: checked against Lotterywest's
+# dividends in Dec 2026, it is worth under 1% per win, not the 10–30% first
+# claimed here.
 #   • 1–31: down-weighted (date/birthday cluster)
 #   • 7, 11: extra penalty (common "lucky" picks)
 #   • 13: unchanged (underpicked due to unlucky superstition)
@@ -121,16 +123,23 @@ def compute_ewma_scores(draws):
 
 # ─── Chi-squared significance test ───────────────────────────────────────────
 
-def chi_squared_test(obs, expected):
+def chi_squared_test(obs, expected, balls_per_draw):
     """
-    Pearson chi-squared goodness-of-fit test.
-    Returns (statistic, p_value).  p_value is None if scipy is unavailable.
+    Pearson chi-squared goodness-of-fit test, adjusted for drawing several balls
+    at once. Returns (statistic, p_value).  p_value is None if scipy is unavailable.
+
+    The 7 main balls in a draw are always different, which makes the counts more
+    even than 7 separate draws would. Unadjusted, the main-ball statistic averages
+    28 for a fair draw, not the 34 the test assumes, so it would hardly ever flag
+    an unfair one. Multiplying by (pool − 1) / (pool − balls per draw) corrects
+    that: 34/28 for main balls, 1 (no change) for the Powerball.
     """
+    pool = len(obs)
     stat = sum((o - e) ** 2 / e for o, e in zip(obs, expected))
+    stat *= (pool - 1) / (pool - balls_per_draw)
     try:
-        from scipy.stats import chisquare
-        _, p_value = chisquare(obs, f_exp=expected)
-        return float(stat), float(p_value)
+        from scipy.stats import chi2
+        return float(stat), float(chi2.sf(stat, pool - 1))
     except ImportError:
         return float(stat), None
 
@@ -140,7 +149,7 @@ def compute_chi_squared(counts, n_draws, pool_size, draws_per_ball):
     expected_per_ball = n_draws * draws_per_ball / pool_size
     obs      = [counts[b] for b in range(1, pool_size + 1)]
     expected = [expected_per_ball] * pool_size
-    return chi_squared_test(obs, expected)
+    return chi_squared_test(obs, expected, draws_per_ball)
 
 
 # ─── Sampling helpers ────────────────────────────────────────────────────────

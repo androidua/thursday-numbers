@@ -1,7 +1,7 @@
 {
   "name": "thursday-numbers-cron",
   "private": true,
-  "description": "Cloudflare Worker that starts the Thursday picks email on time",
+  "description": "Cloudflare Worker that starts the Thursday picks email and draw update on time",
   "type": "module",
   "engines": {
     "node": ">=22.12.0"

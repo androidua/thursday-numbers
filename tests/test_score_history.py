@@ -47,3 +47,16 @@ def test_second_entry_for_same_draw_is_skipped():
         [entry("2026-07-02T02:43:00"), entry("2026-07-02T09:00:00")], DRAWS)
     assert sb["weeks_scored"] == 1
     assert sb["skipped_duplicate_draw"] == ["2026-07-02T09:00:00"]
+
+
+# ── a rerun with no new draw must not touch the file (v1.10.0) ───────────────
+
+def test_rerun_with_the_same_scores_leaves_the_file_alone(tmp_path):
+    path = tmp_path / "scoreboard.json"
+    board = score_history.build_scoreboard([], [])
+    assert not score_history.scores_unchanged(board, path)  # no file yet
+
+    path.write_text(score_history.json.dumps({**board, "generated_at": "2026-01-01T00:00:00"}))
+    assert score_history.scores_unchanged(board, path)
+
+    assert not score_history.scores_unchanged({**board, "weeks_scored": 1}, path)

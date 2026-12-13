@@ -12,8 +12,9 @@ name: Email Powerball Picks
 #
 # Whichever starts first sends the email. scripts/email_guard.py makes the
 # other one stand down (and refuses to send outside Thursday), so you get one
-# email. To resend on purpose: Actions -> Email Powerball Picks -> Run workflow,
-# tick "force".
+# email. If the backup starts too late and that Thursday had no email at all,
+# the guard fails the run, so GitHub emails you. To resend on purpose:
+# Actions -> Email Powerball Picks -> Run workflow, tick "force".
 
 on:
   schedule:

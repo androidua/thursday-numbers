@@ -5,11 +5,18 @@
  */
 
 export const REPO = "androidua/thursday-numbers";
-export const WORKFLOW_FILE = "email-picks.yml";
+export const EMAIL_WORKFLOW = "email-picks.yml";
+export const DRAW_WORKFLOW = "powerball-update.yml";
 // Keep in step with the backup `cron: '7 14 * * 4'` in email-picks.yml.
 // cron-worker/test/index.test.js fails if the two drift apart.
 export const SEND_HOUR_SYDNEY = 14;
 export const SEND_WEEKDAY_SYDNEY = "Thu";
+
+// The draw update runs at 19:07 UTC on Thursday: Friday 5:07am in Sydney in
+// winter, 6:07am in summer. Either is well after the draw, so unlike the email
+// it can stay on one UTC hour all year.
+export const DRAW_UPDATE_HOUR_UTC = 19;
+const THURSDAY = 4; // Date.getUTCDay()
 
 // Attempts and the pause before each retry, for errors worth retrying
 // (GitHub hiccups and network blips). A bad or expired token is not retried.
@@ -34,12 +41,19 @@ export function isSendTime(date) {
   return weekday === SEND_WEEKDAY_SYDNEY && hour === SEND_HOUR_SYDNEY;
 }
 
+/** Which workflow is due at `date`, or null for the other daylight-saving slot. */
+export function workflowDue(date) {
+  if (isSendTime(date)) return EMAIL_WORKFLOW;
+  if (date.getUTCDay() === THURSDAY && date.getUTCHours() === DRAW_UPDATE_HOUR_UTC) return DRAW_WORKFLOW;
+  return null;
+}
+
 /** A failure that retrying won't fix, such as a wrong or expired token. */
 class PermanentError extends Error {}
 
-/** Ask GitHub to run the email workflow once. Throws on any non-2xx reply. */
-export async function dispatchWorkflow(token, fetchImpl = fetch) {
-  const url = `https://api.github.com/repos/${REPO}/actions/workflows/${WORKFLOW_FILE}/dispatches`;
+/** Ask GitHub to run a workflow once. Throws on any non-2xx reply. */
+export async function dispatchWorkflow(token, workflow, fetchImpl = fetch) {
+  const url = `https://api.github.com/repos/${REPO}/actions/workflows/${workflow}/dispatches`;
   const response = await fetchImpl(url, {
     method: "POST",
     headers: {
@@ -65,10 +79,10 @@ export async function dispatchWorkflow(token, fetchImpl = fetch) {
 }
 
 /** dispatchWorkflow, retried a couple of times for transient failures. */
-export async function dispatchWithRetry(token, { fetchImpl = fetch, sleep = defaultSleep } = {}) {
+export async function dispatchWithRetry(token, workflow, { fetchImpl = fetch, sleep = defaultSleep } = {}) {
   for (let attempt = 0; ; attempt++) {
     try {
-      await dispatchWorkflow(token, fetchImpl);
+      await dispatchWorkflow(token, workflow, fetchImpl);
       return attempt + 1;
     } catch (error) {
       if (error instanceof PermanentError || attempt >= RETRY_DELAYS_MS.length) throw error;
