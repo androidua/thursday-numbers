@@ -16,7 +16,7 @@ The project lives at:
 
 ## Current Version
 
-**v1.10.1** — see `web/VERSION` file.
+**v1.10.2** — see `web/VERSION` file.
 
 ---
 
@@ -221,6 +221,7 @@ Output format per run:
 ### `scripts/email_picks.py`
 - Subject: `Thursday Numbers — your weekly games (YYYY-MM-DD)`
 - HTML email with coloured ball table + plain text fallback
+- Retries temporary Brevo failures (no connection, timeout, 429, 5xx) up to 4 times, waiting 15/30/60/120s (v1.10.2, after a single 522 lost the 2026-12-24 email). Other 4xx errors fail at once. All attempts reuse one `idempotencyKey`, which Brevo remembers for 30 minutes, so a retry can't send a second email; a `duplicate_parameter` reply to a retry counts as sent. Keep the total wait inside the job's 10-minute limit
 - Env vars: `BREVO_API_KEY`, `EMAIL_RECIPIENT`, `EMAIL_SENDER`
 
 ### `scripts/run_all.py`

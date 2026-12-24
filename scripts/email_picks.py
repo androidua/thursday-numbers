@@ -16,6 +16,8 @@ import argparse
 import json
 import os
 import sys
+import time
+import uuid
 from pathlib import Path
 
 import requests
@@ -25,6 +27,14 @@ PICKS_FILE = Path(__file__).parent.parent / "web" / "picks" / "picks_history.jso
 # Matches website CSS: .ball-sm.main (#6366f1) and .ball-sm.pb (#a855f7)
 MAIN_COLOUR = "#6366f1"
 PB_COLOUR   = "#a855f7"
+
+BREVO_URL = "https://api.brevo.com/v3/smtp/email"
+
+# Seconds to wait before each retry. On 2026-12-24 a single 522 from Brevo lost
+# the week's email. All attempts together must stay well inside the workflow's
+# 10-minute limit and the 30 minutes Brevo remembers an idempotencyKey.
+RETRY_DELAYS = (15, 30, 60, 120)
+REQUEST_TIMEOUT = (10, 30)  # seconds: connect, read
 
 
 # Shown in the email when GitHub's backup schedule started the run. The Worker
@@ -223,24 +233,61 @@ def send_email(picks, html_body, text_body):
         "headers": {
             "List-Unsubscribe": f"<{unsubscribe_mailto}>",
             "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+            # Same key on every retry: if a timed-out attempt did get through,
+            # Brevo rejects the repeat instead of sending a second email.
+            "idempotencyKey": str(uuid.uuid4()),
         },
     }
 
+    post_with_retry(api_key, payload)
+
+
+def post_with_retry(api_key, payload):
+    """POST to Brevo, retrying temporary failures. Exits 1 if it can't be sent."""
+    attempts = len(RETRY_DELAYS) + 1
+    for attempt in range(1, attempts + 1):
+        try:
+            response = requests.post(
+                BREVO_URL,
+                headers={"api-key": api_key, "Content-Type": "application/json"},
+                json=payload,
+                timeout=REQUEST_TIMEOUT,
+            )
+        except (requests.ConnectionError, requests.Timeout) as e:
+            problem, temporary = f"Could not reach Brevo: {e}", True
+        except requests.RequestException as e:
+            problem, temporary = f"Failed to send email: {e}", False
+        else:
+            if response.ok:
+                print(f"  Email sent! Status code: {response.status_code}", flush=True)
+                return
+            if attempt > 1 and is_duplicate(response):
+                print("  Email sent! Brevo had already accepted an earlier attempt.", flush=True)
+                return
+            problem = f"Brevo API error {response.status_code}: {error_text(response)}"
+            temporary = response.status_code == 429 or response.status_code >= 500
+
+        if not temporary or attempt == attempts:
+            print(f"ERROR: {problem} (attempt {attempt} of {attempts})", file=sys.stderr)
+            sys.exit(1)
+        delay = RETRY_DELAYS[attempt - 1]
+        print(f"  Attempt {attempt} of {attempts} failed. {problem}", flush=True)
+        print(f"  Trying again in {delay}s...", flush=True)
+        time.sleep(delay)
+
+
+def is_duplicate(response):
+    """True if Brevo refused the request because it already has this idempotencyKey."""
     try:
-        response = requests.post(
-            "https://api.brevo.com/v3/smtp/email",
-            headers={"api-key": api_key, "Content-Type": "application/json"},
-            json=payload,
-            timeout=30,
-        )
-        response.raise_for_status()
-        print(f"  Email sent! Status code: {response.status_code}")
-    except requests.HTTPError as e:
-        print(f"ERROR: Brevo API error {e.response.status_code}: {e.response.text}", file=sys.stderr)
-        sys.exit(1)
-    except Exception as e:
-        print(f"ERROR: Failed to send email: {e}", file=sys.stderr)
-        sys.exit(1)
+        return response.json().get("code") == "duplicate_parameter"
+    except (ValueError, AttributeError):
+        return False
+
+
+def error_text(response):
+    """Brevo's error message, without dumping a whole HTML error page into the log."""
+    text = response.text.strip()
+    return "(HTML error page)" if text.startswith("<") else text[:500]
 
 
 def main():

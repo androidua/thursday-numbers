@@ -6,7 +6,7 @@ Statistical analysis of Australian Powerball historical draw data. Generates 18 
 
 🌐 **Live site:** [thursdaynumbers.com](https://thursdaynumbers.com) — hosted on Cloudflare Pages
 
-**Current version: v1.10.1**
+**Current version: v1.10.2**
 
 ---
 
@@ -234,6 +234,11 @@ Additional hardening:
 ---
 
 ## Changelog
+
+### v1.10.2
+- **Fix (missed email):** on 2026-12-24 Brevo's API timed out once (error 522) and that week's email failed, because `email_picks.py` only tried once. It now tries up to 5 times over about 4 minutes when Brevo is unreachable, busy or returns a server error. Problems a retry can't fix, such as a bad API key, still fail straight away.
+- Every attempt carries the same `idempotencyKey`, so if a timed-out attempt did get through, Brevo refuses the repeat instead of sending a second email.
+- A failed send no longer fills the log with Brevo's whole HTML error page.
 
 ### v1.10.1
 - Removed the FAQ structured data from `index.html`. Its questions were never visible on the page, and Google asks for structured data to match what visitors see.
